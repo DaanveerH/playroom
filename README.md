@@ -3,7 +3,7 @@
 A small Mac app for your Sonos speakers that knows what your home looks like.
 Click a room to play there, tune each speaker, and watch the music move through your rooms.
 
-![Listen](docs/images/listen.png)
+![Play Room: music moving through the living room and bedroom](docs/images/home.png)
 
 - **Rooms you can click.** A 3D view of your home: tap a room (or one speaker of a stereo pair) and the music moves there without restarting.
 - **Sound that makes sense.** One profile for everything playing (Flat, Warm, Bass, Voice), then volume, bass and treble per room.
@@ -40,6 +40,8 @@ Updating from Roomtone, the app's earlier name? `./install.sh` replaces it and m
 The tabs across the top are the things the app does. The bar at the bottom (play, what is playing, volume) is there on every tab. Keys `1`–`5` switch tabs, space plays or pauses, the arrow keys skip and change volume.
 
 ### Listen
+
+![Listen](docs/images/listen.png)
 
 What is playing, where, and the live spectrum. Bars are coloured by pitch: magenta bass, amber mids, cyan highs. They follow the speaker's playback position, so the bars move with what you hear. **Show video** puts a silent, synced picture above the controls (⇧⌘V).
 
