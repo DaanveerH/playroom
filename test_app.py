@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 _data=tempfile.TemporaryDirectory()
-os.environ['ROOMTONE_DATA_DIR']=_data.name
+os.environ['PLAYROOM_DATA_DIR']=_data.name
 atexit.register(_data.cleanup)
 import media,library,sonos
 import video
@@ -110,6 +110,10 @@ class ControlTests(unittest.TestCase):
         with patch.object(self.server,'leader',return_value=self.room),patch.object(self.server,'devices',[self.room]),patch.object(self.server,'soap',return_value={'RoomCalibrationAvailable':'0'}) as call:
             with self.assertRaisesRegex(ValueError,'phone app'):self.server.action({'action':'tune','id':'a','field':'trueplay','value':True})
             self.assertEqual(call.call_count,1)
+    def test_volume_updates_state_immediately(self):
+        with patch.object(self.server,'leader',return_value=self.room),patch.object(self.server,'soap',return_value={}):
+            self.server.action({'action':'volume','value':42})
+        self.assertEqual(self.server.state['volume'],42);self.assertGreater(self.server.volume_set_at,0)
     def test_volume_clamped(self):
         with patch.object(self.server,'leader',return_value=self.room),patch.object(self.server,'soap',return_value={}) as call:
             self.server.action({'action':'volume','value':999});self.assertEqual(call.call_args.kwargs['DesiredVolume'],100)
@@ -123,10 +127,30 @@ class VideoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/'Summer.mp4';source.touch()
             controller=video.NativeVideo();row={'id':'summer','videoPath':str(source)}
-            with patch.object(video.subprocess,'run') as convert:
+            with patch.object(video,'probe',return_value=('h264',1080)),patch.object(video.subprocess,'run') as convert:
                 self.assertEqual(controller.source(row)['path'],str(source))
                 controller.open(row);self.assertEqual(controller.requested_id,'summer');self.assertEqual(controller.request,1)
                 convert.assert_not_called()
+    def test_software_decoded_mp4_gets_light_hardware_copy(self):
+        for codec,height in (('av1',2160),('vp9',1080),('hevc',2160)):
+            with tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);source=root/'Set.mp4';source.touch()
+                controller=video.NativeVideo();row={'id':'set','videoPath':str(source)}
+                with patch.object(video,'STORE',root),patch.object(video,'probe',return_value=(codec,height)),patch.object(video.threading,'Thread') as thread:
+                    result=controller.source(row,prepare=True)
+                    self.assertIsNone(result['path']);self.assertIn('1080p',result['message'])
+                    args=thread.call_args.kwargs['args'];self.assertTrue(args[3]);self.assertTrue(str(args[1]).endswith('-light.mp4'))
+    def test_light_copy_uses_hardware_encoder_without_audio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);controller=video.NativeVideo()
+            with patch.object(video.subprocess,'run') as convert:controller.remux(root/'in.mp4',root/'out.mp4','k',light=True)
+            command=convert.call_args.args[0]
+            self.assertIn('h264_videotoolbox',command);self.assertIn('-an',command);self.assertNotIn('copy',command)
+    def test_unknown_probe_plays_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/'Clip.mp4';source.touch()
+            with patch.object(video,'probe',return_value=('',0)):
+                self.assertEqual(video.NativeVideo().source({'id':'c','videoPath':str(source)})['path'],str(source))
     def test_mkv_prepares_once_without_reencoding_or_audio(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);source=root/'video.mkv'
@@ -200,7 +224,7 @@ class DistributionTests(unittest.TestCase):
     def test_build_metadata_does_not_install_background_service(self):
         import install
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);app=root/'Roomtone.app';(app/'Contents').mkdir(parents=True)
+            root=Path(directory);app=root/'Play Room.app';(app/'Contents').mkdir(parents=True)
             install.write_metadata(app,root/'home')
             self.assertTrue((app/'Contents/Info.plist').exists())
             self.assertFalse((root/'home').exists())
@@ -208,12 +232,12 @@ class DistributionTests(unittest.TestCase):
     def test_first_install_creates_support_and_registered_helper(self):
         import install,plistlib
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);home=root/'new user';app=home/'Applications/Roomtone.app'
+            root=Path(directory);home=root/'new user';app=home/'Applications/Play Room.app'
             (app/'Contents').mkdir(parents=True)
             install.write_metadata(app,home,True)
             job=plistlib.loads((home/'Library/LaunchAgents'/f'{install.LABEL}.plist').read_bytes())
             self.assertEqual(job['ProgramArguments'],['/usr/bin/python3',str(app/'Contents/Resources/service/media.py')])
-            self.assertTrue((home/'Library/Application Support/Roomtone').is_dir())
+            self.assertTrue((home/'Library/Application Support/Play Room').is_dir())
             self.assertTrue(job['KeepAlive'])
 
     def test_controller_rejects_missing_token_and_foreign_origins(self):
@@ -221,13 +245,115 @@ class DistributionTests(unittest.TestCase):
         from types import SimpleNamespace
         cases=[
             ({'Host':'127.0.0.1:8776'},False),
-            ({'Host':'127.0.0.1:8776','X-Roomtone-Token':'test-only'},True),
-            ({'Host':'other.example:8776','X-Roomtone-Token':'test-only'},False),
-            ({'Host':'127.0.0.1:8776','X-Roomtone-Token':'test-only','Origin':'https://other.example'},False),
-            ({'Host':'127.0.0.1:8776','X-Roomtone-Token':'wrong'},False),
+            ({'Host':'127.0.0.1:8776','X-Playroom-Token':'test-only'},True),
+            ({'Host':'other.example:8776','X-Playroom-Token':'test-only'},False),
+            ({'Host':'127.0.0.1:8776','X-Playroom-Token':'test-only','Origin':'https://other.example'},False),
+            ({'Host':'127.0.0.1:8776','X-Playroom-Token':'wrong'},False),
         ]
         with patch.object(server,'token','test-only'):
             for headers,expected in cases:
                 self.assertEqual(server.Handler.allowed(SimpleNamespace(headers=headers)),expected)
 
 if __name__=='__main__':unittest.main()
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        import downloads;self.d=downloads
+        self.tool=patch.object(downloads,'tool',return_value='/bin/yt-dlp');self.tool.start()
+    def tearDown(self):self.tool.stop()
+    def test_link_always_comes_after_end_of_options(self):
+        argv=self.d.command('https://www.youtube.com/watch?v=abc')
+        self.assertEqual(argv[-2:],['--','https://www.youtube.com/watch?v=abc']);self.assertIn('--no-playlist',argv)
+    def test_rejects_non_links_and_option_injection(self):
+        for bad in ('--exec rm','file:///etc/passwd','ftp://x','https://a b'):
+            with self.assertRaises(ValueError):self.d.command(bad)
+    def test_audio_quality_and_format(self):
+        argv=self.d.command('https://x.test/v',kind='audio',fmt='mp3',quality='low')
+        self.assertEqual(argv[argv.index('--audio-format')+1],'mp3');self.assertEqual(argv[argv.index('--audio-quality')+1],'7')
+        lossless=self.d.command('https://x.test/v',fmt='flac')
+        self.assertNotIn('--audio-quality',lossless)
+    def test_video_caps_height_and_prefers_h264(self):
+        argv=self.d.command('https://x.test/v',kind='video',fmt='mp4',quality='medium')
+        self.assertIn('height<=720',argv[argv.index('-f')+1]);self.assertTrue(argv[argv.index('-S')+1].startswith('vcodec:h264'))
+    def test_size_limit_and_bad_choices(self):
+        argv=self.d.command('https://x.test/v',size='200');self.assertEqual(argv[argv.index('--max-filesize')+1],'200M')
+        for opts in ({'quality':'ultra'},{'size':'5'},{'fmt':'exe'},{'kind':'video','fmt':'mp3'},{'kind':'other'}):
+            with self.assertRaises(ValueError):self.d.command('https://x.test/v',**opts)
+    def test_one_download_at_a_time(self):
+        downloader=self.d.Downloader();downloader.status={'active':True}
+        with self.assertRaisesRegex(ValueError,'already running'):downloader.start({'url':'https://x.test/v'})
+
+class PairTests(unittest.TestCase):
+    def test_stereo_pair_sides(self):
+        import sonos
+        self.assertEqual(sonos.stereo_pair('RINCON_A:RF,RF;RINCON_B:LF,LF'),{'right':'RINCON_A','left':'RINCON_B'})
+        self.assertIsNone(sonos.stereo_pair(None));self.assertIsNone(sonos.stereo_pair('RINCON_A:LF,LF'))
+    def test_one_side_mutes_the_other_channel(self):
+        import server
+        room={'id':'bed','name':'Bedroom','ip':'198.51.100.5','coordinator':'bed','pair':{'left':'a','right':'b'}}
+        with patch.object(server,'devices',[room]),patch.object(server,'soap') as soap:
+            server.set_side('bed','left')
+            volumes={c.kwargs['Channel']:c.kwargs['DesiredVolume'] for c in soap.call_args_list}
+            self.assertEqual(volumes,{'LF':100,'RF':0})
+            with self.assertRaises(ValueError):server.set_side('bed','up')
+
+class SpectrumTests(unittest.TestCase):
+    def test_low_and_high_tones_land_in_the_right_bands(self):
+        import spectrum
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);audio=root/'tone.m4a'
+            # 2 s of a 60 Hz tone, then 2 s of a 5 kHz tone.
+            subprocess.run([library.FFMPEG,'-v','error','-f','lavfi','-i','sine=f=60:d=2','-f','lavfi','-i','sine=f=5000:d=2','-filter_complex','[0][1]concat=n=2:v=0:a=1','-c:a','aac',str(audio)],check=True)
+            with patch.object(spectrum,'FOLDER',root/'spectrum'):
+                maker=spectrum.Spectrum();maker.get('tone',audio)
+                deadline=time.monotonic()+20
+                while maker.building and time.monotonic()<deadline:time.sleep(.05)
+                meta,data=maker.get('tone',audio)
+            B=meta['bands'];self.assertEqual(meta['rate'],10);self.assertEqual(len(data),meta['columns']*B)
+            loudest=lambda c:max(range(B),key=lambda b:data[c*B+b])
+            self.assertLess(loudest(10),B//3);self.assertGreater(loudest(30),B*2//3)
+
+class BlueprintTests(unittest.TestCase):
+    def setUp(self):
+        import blueprint;self.b=blueprint
+    def test_rect_rooms_get_outlines_and_walls(self):
+        plan=self.b.normalize({'rooms':[{'name':'Living Room','rect':[0,0,10,12]},{'name':'Bedroom','rect':[10,0,8,12]}],'speakers':[{'room':'living-room','at':[5,1]}]})
+        self.assertEqual(plan['rooms'][0]['id'],'living-room');self.assertEqual(plan['rooms'][0]['poly'][2],[10.0,12.0])
+        self.assertEqual(len(plan['walls']),7)   # 8 edges, the shared one drawn once
+        self.assertEqual(plan['speakers'][0]['at'],[5.0,1.0,2.5])
+    def test_explicit_walls_and_aliases_are_kept(self):
+        plan=self.b.normalize({'rooms':[{'id':'den','poly':[[0,0],[4,0],[4,4]]}],'walls':[{'a':[0,0],'b':[4,0],'kind':'window'}],'speakers':[{'place':'den','at':[1,1,3],'role':'window'}]})
+        self.assertEqual(plan['walls'],[{'a':[0.0,0.0],'b':[4.0,0.0],'kind':'window'}]);self.assertEqual(plan['speakers'][0]['label'],'window')
+    def test_bad_blueprints_are_explained(self):
+        for bad,words in (([],'object'),({'rooms':[]},'at least one'),({'rooms':[{'rect':[0,0,'x',1]}]},'number'),
+                          ({'rooms':[{'name':'A','rect':[0,0,1,1]}],'speakers':[{'room':'B','at':[0,0]}]},'not one of your rooms'),
+                          ({'rooms':[{'name':'A','rect':[0,0,1,1]},{'name':'a','rect':[1,0,1,1]}]},'Two rooms'),
+                          ({'rooms':[{'name':'A','rect':[0,0,1e9,1]}]},'out of range')):
+            with self.assertRaisesRegex(self.b.BlueprintError,words):self.b.normalize(bad)
+    def test_starter_layout_from_sonos_rooms(self):
+        plan=self.b.automatic([{'id':'a','name':'Kitchen'},{'id':'b','name':'Bedroom','pair':{'left':'x','right':'y'}}])
+        self.assertTrue(plan['automatic']);self.assertEqual([r['id'] for r in plan['rooms']],['kitchen','bedroom'])
+        self.assertEqual([s['label'] for s in plan['speakers'] if s['place']=='bedroom'],['left','right'])
+        self.assertEqual(self.b.automatic([]),{})
+    def test_server_import_validates_before_saving(self):
+        import server
+        with tempfile.TemporaryDirectory() as directory,patch.object(server,'HOME',Path(directory)/'home.json'),patch.object(server,'save'):
+            with self.assertRaisesRegex(ValueError,'not valid JSON'):server.save_blueprint('{nope')
+            self.assertFalse(server.HOME.exists())
+            server.save_blueprint(json.dumps({'rooms':[{'name':'Den','rect':[0,0,5,5]}]}))
+            self.assertEqual(server.load_home()['rooms'][0]['id'],'den')
+
+class MigrationTests(unittest.TestCase):
+    def test_old_roomtone_folder_moves_and_keeps_prepared_audio(self):
+        import media
+        with tempfile.TemporaryDirectory() as directory:
+            old=Path(directory)/'Roomtone';new=Path(directory)/'Play Room';(old/'audio').mkdir(parents=True)
+            (old/'audio/a.m4a').write_bytes(b'x');(old/'media.json').write_text(json.dumps({'/a.m4a':str(old/'audio/a.m4a'),'/b.m4a':'/elsewhere/b.m4a'}))
+            with patch.dict(os.environ,{},clear=False):
+                os.environ.pop('PLAYROOM_DATA_DIR',None)
+                try:self.assertTrue(media.migrate(old,new))
+                finally:os.environ['PLAYROOM_DATA_DIR']=_data.name
+            self.assertFalse(old.exists())
+            registry=json.loads((new/'media.json').read_text())
+            self.assertEqual(registry['/a.m4a'],str(new/'audio/a.m4a'));self.assertEqual(registry['/b.m4a'],'/elsewhere/b.m4a')
+            self.assertFalse(media.migrate(old,new))   # only once

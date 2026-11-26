@@ -3,14 +3,14 @@ import argparse
 import plistlib
 from pathlib import Path
 
-LABEL = 'io.github.daanveerh.roomtone.media'
+LABEL = 'io.github.daanveerh.playroom.media'
 
 def bundle_info():
     return {
-        'CFBundleExecutable': 'Roomtone',
-        'CFBundleIdentifier': 'io.github.daanveerh.roomtone',
-        'CFBundleName': 'Roomtone',
-        'CFBundleDisplayName': 'Roomtone',
+        'CFBundleExecutable': 'PlayRoom',
+        'CFBundleIdentifier': 'io.github.daanveerh.playroom',
+        'CFBundleName': 'Play Room',
+        'CFBundleDisplayName': 'Play Room',
         'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': '0.1.0',
         'CFBundleVersion': '1',
@@ -27,7 +27,10 @@ def write_metadata(app, home, media_agent=False):
     if not media_agent:
         return
     service = app / 'Contents/Resources/service'
-    support = home / 'Library/Application Support/Roomtone'
+    support = home / 'Library/Application Support/Play Room'
+    old = home / 'Library/Application Support/Roomtone'
+    if old.is_dir() and not support.exists():
+        import sys; sys.path.insert(0, str(service)); import media; media.migrate(old, support)
     support.mkdir(parents=True, exist_ok=True)
     agents = home / 'Library/LaunchAgents'
     agents.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-import urllib.request, urllib.error, xml.etree.ElementTree as ET, socket, time, re
+import urllib.request, urllib.error, urllib.parse, xml.etree.ElementTree as ET, socket, time, re
 from xml.sax.saxutils import escape
 
 def soap(ip, service, action, timeout=4, **args):
@@ -30,8 +30,20 @@ def topology(ip):
     for group in root.iter('ZoneGroup'):
         for m in group.iter('ZoneGroupMember'):
             if m.get('Invisible')=='1':continue
-            devices.append({'id':m.get('UUID'),'name':m.get('ZoneName'),'ip':urllib.parse.urlparse(m.get('Location')).hostname,'coordinator':group.get('Coordinator'),'satellites':len(list(m.iter('Satellite')))})
+            device={'id':m.get('UUID'),'name':m.get('ZoneName'),'ip':urllib.parse.urlparse(m.get('Location')).hostname,'coordinator':group.get('Coordinator'),'satellites':len(list(m.iter('Satellite')))}
+            pair=stereo_pair(m.get('ChannelMapSet'))
+            if pair:device['pair']=pair
+            devices.append(device)
     return devices
+
+def stereo_pair(channel_map):
+    # "RINCON_A:LF,LF;RINCON_B:RF,RF" -> which speaker plays the left and right side.
+    sides={}
+    for part in (channel_map or '').split(';'):
+        uuid,_,channels=part.partition(':')
+        if channels.startswith('LF'):sides['left']=uuid
+        elif channels.startswith('RF'):sides['right']=uuid
+    return sides if len(sides)==2 else None
 
 def seconds(t):
     try:

@@ -1,6 +1,6 @@
 // Original vector icon. Build assets locally; no bundled artwork or image libraries.
 import AppKit
-let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Roomtone.iconset")
+let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("PlayRoom.iconset")
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {

@@ -1,0 +1,52 @@
+# Architecture
+
+Play Room is four small pieces that talk over localhost and your Wi-Fi.
+
+```
+ Play Room.app (Swift, AppKit)                         your Sonos speakers
+ ├─ window: WKWebView showing web/  ──HTTP 127.0.0.1:8776──►  server.py ──UPnP/SOAP :1400──►  rooms
+ ├─ native video (AVPlayer, muted)                              │
+ └─ starts server.py                                            │ registers prepared audio
+                                                                ▼
+ media helper (launchd, keeps playing after you quit) ◄──HTTP :8775── speakers fetch the audio
+```
+
+| File | Job |
+|---|---|
+| `App.swift` | The window, menus, file pickers, and starting the controller. Only loads pages from `127.0.0.1:8776`. |
+| `NativeVideo.swift` | A retained AVPlayer that follows the speaker's clock. Always muted; hiding it never stops the music. |
+| `server.py` | The controller: an authenticated loopback API, speaker discovery and polling, grouping, playback, sound settings. |
+| `sonos.py` | SOAP calls, SSDP discovery, the household topology, stereo pairs. |
+| `media.py` | The audio helper: serves only registered, prepared files, with byte ranges for seeking. Also holds the data folder and the one-time move from Roomtone. |
+| `library.py` | Finds music, fuzzy search, prepares audio with FFmpeg. |
+| `video.py` | Picks a picture the Mac can play smoothly: the original, a repackaged copy, or a one-time 1080p H.264 copy for AV1, VP9 or over 1440p. |
+| `spectrum.py` | A one-time frequency map of each prepared track for the visualizers. |
+| `blueprint.py` | Checks blueprints and builds the starter layout. |
+| `downloads.py` | yt-dlp downloads, one at a time, with progress and cancel. |
+| `web/` | The interface: `index.html`, `style.css`, `app.js` (state, tabs, controls, spectrum), `home.js` (the 3D rooms and waves). |
+
+## A click, end to end
+
+1. You click the Bedroom on the Rooms tab. `home.js` reports the room; `app.js` works out the new set of rooms and posts `{"action":"group","ids":[…]}`.
+2. `server.py` `group()` keeps whatever is playing: if the current room is leaving, it hands the music to a room that stays (`DelegateGroupCoordinationTo`, or seek-and-play as a fallback). Then it joins and leaves rooms, waits until the speakers agree, and updates its state at once so the page does not flicker.
+3. The poll loop (every 2 s) reads transport, position, volume and each room. A read that started before a change you made is not allowed to undo it.
+
+## Data
+
+Everything personal lives in `~/Library/Application Support/Play Room` (override with `PLAYROOM_DATA_DIR`):
+
+| Path | Holds |
+|---|---|
+| `settings.json` | Music folders, chosen rooms, layout matches, bookmarks |
+| `home.json` | Your blueprint, exactly as imported |
+| `audio/`, `media.json` | Prepared audio and the helper's list of what it may serve |
+| `video/`, `spectrum/` | One-time video copies and frequency maps |
+| `runtime.json` | The controller's token for this session (mode 600) |
+| `control.log`, `media.log` | Logs |
+
+## Security
+
+- The controller listens on loopback only, checks the `Host` and `Origin` headers, and needs a per-session token (`X-Playroom-Token`).
+- The media helper is reachable from your network (speakers must fetch audio), but it serves only files the controller registered.
+- Download links are passed to yt-dlp after `--`, so a link can never become an option.
+- Blueprints are validated and size-limited before they are saved or drawn; all text drawn into the page is escaped.

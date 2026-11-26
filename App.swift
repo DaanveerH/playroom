@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import UniformTypeIdentifiers
 
 final class ControllerLayout: NSView {
     let picture: NSView
@@ -34,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var layout: ControllerLayout!
     var controllerFrame: NSRect?
     var videoFrame: NSRect?
-    let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Roomtone")
+    let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Play Room")
     var runtime: [String: Any]? { guard let data = try? Data(contentsOf: support.appendingPathComponent("runtime.json")) else { return nil }; return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -57,23 +58,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         web = WKWebView(frame: .zero, configuration: config); web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Roomtone"; window.minSize = NSSize(width: 390, height: 650); window.maxSize = NSSize(width: 650, height: 1200)
+        window.title = "Play Room"; window.minSize = NSSize(width: 390, height: 650); window.maxSize = NSSize(width: 10000, height: 10000)
         window.backgroundColor = NSColor(red: 0.098, green: 0.106, blue: 0.102, alpha: 1)
         layout=ControllerLayout(picture:video.surface,controls:web)
         window.appearance = NSAppearance(named: .darkAqua); window.contentView = layout
         window.delegate=self
-        window.isReleasedWhenClosed = false; window.setFrameAutosaveName("RoomtoneWindow"); window.center()
+        window.isReleasedWhenClosed = false; window.setFrameAutosaveName("PlayRoomWindow"); window.center()
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "hifispeaker.fill", accessibilityDescription: "Roomtone")
+        status.button?.image = NSImage(systemSymbolName: "hifispeaker.fill", accessibilityDescription: "Play Room")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open Roomtone", action: #selector(show), keyEquivalent: "")
+        menu.addItem(withTitle: "Open Play Room", action: #selector(show), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Play / Pause", action: #selector(toggle), keyEquivalent: "")
         menu.addItem(withTitle: "Volume Up", action: #selector(louder), keyEquivalent: "")
         menu.addItem(withTitle: "Volume Down", action: #selector(quieter), keyEquivalent: "")
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "")
-        menu.addItem(.separator()); menu.addItem(withTitle: "Quit Roomtone", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(.separator()); menu.addItem(withTitle: "Quit Play Room", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
         ensureServices()
         loadWhenReady(attempt: 0)
@@ -82,9 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func makeMenu() {
         let main = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Roomtone", action: #selector(about), keyEquivalent: "").target = self
-        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Hide Roomtone", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Quit Roomtone", action: #selector(quit), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: "About Play Room", action: #selector(about), keyEquivalent: "").target = self
+        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Hide Play Room", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Quit Play Room", action: #selector(quit), keyEquivalent: "q").target = self
         appItem.submenu = appMenu; main.addItem(appItem)
         let editItem = NSMenuItem(); let edit = NSMenu(title: "Edit")
         for (name, selector, key) in [("Cut", "cut:", "x"),("Copy", "copy:", "c"),("Paste", "paste:", "v"),("Select All", "selectAll:", "a")] { edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key) }
@@ -98,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // The installed audio helper keeps music playing after the app quits.
         for name in ["media"] {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            p.arguments = ["kickstart", "gui/\(getuid())/io.github.daanveerh.roomtone.\(name)"]
+            p.arguments = ["kickstart", "gui/\(getuid())/io.github.daanveerh.playroom.\(name)"]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
         }
     }
@@ -126,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 window.setFrame(frame,display:true,animate:false)
             } else {
                 videoFrame=window.frame
-                window.minSize=NSSize(width:390,height:650);window.maxSize=NSSize(width:650,height:1200)
+                window.minSize=NSSize(width:390,height:650);window.maxSize=NSSize(width:10000,height:10000)
                 if let frame=controllerFrame { window.setFrame(frame,display:true,animate:false) }
             }
         }
@@ -149,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func loadWhenReady(attempt: Int) {
         if attempt == 0 { if connecting { return }; connecting = true }
-        guard attempt < 30 else { connecting = false; web.loadHTMLString("<body style='background:#191b1a;color:#efede4;font:16px -apple-system;padding:35px'>Roomtone could not start.<br><br>Quit and reopen the app to try again.</body>", baseURL: nil); return }
+        guard attempt < 30 else { connecting = false; web.loadHTMLString("<body style='background:#191b1a;color:#efede4;font:16px -apple-system;padding:35px'>Play Room could not start.<br><br>Quit and reopen the app to try again.</body>", baseURL: nil); return }
         api("/api/state") { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -167,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func api(_ path: String, data: [String: Any]? = nil, completion: @escaping ([String: Any]?) -> Void = { _ in }) {
         guard let token = runtime?["token"] as? String else { completion(nil); return }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:8776\(path)")!); request.timeoutInterval = 5
-        request.setValue(token, forHTTPHeaderField: "X-Roomtone-Token")
+        request.setValue(token, forHTTPHeaderField: "X-Playroom-Token")
         if let data = data { request.httpMethod = "POST"; request.httpBody = try? JSONSerialization.data(withJSONObject: data); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         URLSession.shared.dataTask(with: request) { data, response, _ in
             guard let data = data, (response as? HTTPURLResponse)?.statusCode == 200 else { completion(nil); return }
@@ -208,6 +209,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Add music folder"
             panel.beginSheetModal(for: window) { response in
                 if response == .OK, let path = panel.url?.path, let data = try? JSONSerialization.data(withJSONObject: [path]), let encoded = String(data: data, encoding: .utf8) { self.web.evaluateJavaScript("window.addMusicFolder(\(encoded)[0])", completionHandler: nil) }
+            }
+        }
+        if action == "blueprint" {
+            let panel = NSOpenPanel(); panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false; panel.allowedContentTypes = [.json]; panel.prompt = "Import blueprint"
+            panel.beginSheetModal(for: window) { response in
+                guard response == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8), text.utf8.count < 1_000_000,
+                      let data = try? JSONSerialization.data(withJSONObject: [text]), let encoded = String(data: data, encoding: .utf8) else { return }
+                self.web.evaluateJavaScript("window.importBlueprint(\(encoded)[0])", completionHandler: nil)
+            }
+        }
+        if action == "saveBlueprint", let text = body["text"] as? String, text.utf8.count < 1_000_000 {
+            let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = (body["name"] as? String) ?? "home.blueprint.json"; panel.prompt = "Export"
+            panel.beginSheetModal(for: window) { response in
+                if response == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) }
             }
         }
         if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https", url.host == "support.sonos.com" { NSWorkspace.shared.open(url) }

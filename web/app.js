@@ -1,20 +1,21 @@
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-let token=location.hash.slice(1)||sessionStorage.getItem('roomtone-token')||'';
-sessionStorage.setItem('roomtone-token',token);history.replaceState(null,'',location.pathname);
-let state={}, editing=new Set(), selection=null, libraryItems=[], noticeTimer, queryVersion=0, pinned=false, actionCount=0;
+let token=location.hash.slice(1)||sessionStorage.getItem('playroom-token')||'';
+sessionStorage.setItem('playroom-token',token);history.replaceState(null,'',location.pathname+location.search);
+let state={}, editing=new Set(), libraryItems=[], noticeTimer, queryVersion=0, pinned=false;
 const paths={play:'M8 5v14l11-7z',pause:'M7 5h3v14H7z M14 5h3v14h-3z',previous:'M6 5v14 M18 5L8 12l10 7z',next:'M18 5v14 M6 5l10 7-10 7z',volume:'M4 9v6h4l5 4V5L8 9z M17 8c3 2 3 6 0 8',mute:'M4 9v6h4l5 4V5L8 9z M17 9l5 6 M22 9l-5 6'};
 function icon(n){return `<svg viewBox="0 0 24 24" fill="${['play','pause'].includes(n)?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[n]}"></path></svg>`}
 function clock(n){n=Math.max(0,Math.floor(n||0));return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`}
-function fill(el){let p=(+el.value-+el.min)/(+el.max-+el.min||1)*100;el.style.setProperty('--fill',p+'%')}
+function fill(el){
+  const min=+el.min,max=+el.max,p=(+el.value-min)/(max-min||1)*100;
+  if(el.classList.contains('centered')){const zero=(0-min)/(max-min)*100;el.style.setProperty('--from',Math.min(zero,p)+'%');el.style.setProperty('--to',Math.max(zero,p)+'%')}
+  el.style.setProperty('--fill',p+'%');
+}
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className='notice visible'+(error?' error':'');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#notice').className='notice',error?7000:3500)}
+
+// ---- connection to the local controller
 let recoveryPromise=null, recoveryResolve=null;
-window.reconnectControl=newToken=>{
-  token=newToken;sessionStorage.setItem('roomtone-token',token);
-  if(recoveryResolve)recoveryResolve(true);
-  recoveryResolve=null;recoveryPromise=null;
-  refresh();
-};
+window.reconnectControl=newToken=>{token=newToken;sessionStorage.setItem('playroom-token',token);if(recoveryResolve)recoveryResolve(true);recoveryResolve=null;recoveryPromise=null;refresh()};
 function recoverConnection(){
   if(recoveryPromise)return recoveryPromise;
   recoveryPromise=new Promise(resolve=>{
@@ -29,46 +30,193 @@ async function api(path,data){
   const retryable=!data;
   for(let attempt=0;attempt<2;attempt++){
     let res;
-    try{
-      res=await fetch(path,{method:data?'POST':'GET',headers:{'X-Roomtone-Token':token,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
-    }catch(e){
-      const recovered=await recoverConnection();
-      if(retryable&&attempt===0&&recovered)continue;
-      throw new Error(retryable?'Cannot connect yet. Try Find speakers again.':'The connection was interrupted. Check playback before trying that control again.');
-    }
+    try{res=await fetch(path,{method:data?'POST':'GET',headers:{'X-Playroom-Token':token,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})})}
+    catch(e){const recovered=await recoverConnection();if(retryable&&attempt===0&&recovered)continue;throw new Error(retryable?'Cannot connect yet. Try Find speakers again.':'The connection was interrupted. Check playback before trying that control again.')}
     if(res.status===403&&attempt===0&&await recoverConnection())continue;
     const result=await res.json();if(!res.ok)throw new Error(result.error||'Could not connect.');return result;
   }
   throw new Error('Connection is recovering. Please try again.');
 }
-async function command(action,extra={}){actionCount++;try{const r=await api('/api/action',{action,...extra});if(r.message)notice(r.message);return r}catch(e){notice(e.message,true);throw e}finally{actionCount--;setTimeout(refresh,350)}}
+async function command(action,extra={}){try{const r=await api('/api/action',{action,...extra});if(r.message)notice(r.message);return r}catch(e){notice(e.message,true);throw e}finally{setTimeout(refresh,350)}}
 function run(action,extra){return command(action,extra).catch(()=>{})}
-function setupSlider(el,callback,display){el.addEventListener('pointerdown',()=>editing.add(el));el.addEventListener('input',()=>{editing.add(el);fill(el);if(display)display(el.value)});el.addEventListener('change',async()=>{try{await callback(+el.value)}catch{}finally{editing.delete(el)}});el.addEventListener('pointercancel',()=>editing.delete(el));el.addEventListener('blur',()=>editing.delete(el));fill(el)}
+
+// Sliders send while you drag: one request in flight, the newest value wins.
+function setupSlider(el,callback,display,live=false){
+  let sending=false,pending=null,released=false;
+  const settle=()=>{if(released&&!sending&&pending===null)editing.delete(el)};
+  const send=async v=>{if(sending){pending=v;return}sending=true;try{await callback(v)}catch{}finally{sending=false;if(pending!==null){const next=pending;pending=null;send(next)}else settle()}};
+  el.addEventListener('pointerdown',()=>{released=false;editing.add(el)});
+  el.addEventListener('input',()=>{editing.add(el);fill(el);if(display)display(el.value);if(live)send(+el.value)});
+  el.addEventListener('change',()=>{released=true;if(!live||!sending)send(+el.value);else pending=+el.value});
+  el.addEventListener('pointercancel',()=>{released=true;settle()});el.addEventListener('blur',()=>{released=true;settle()});fill(el);
+}
 function setSlider(el,value,max){if(editing.has(el))return;if(max!==undefined)el.max=Math.max(1,max);el.value=value;fill(el)}
-function tab(name){$$('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));$$('.tab').forEach(s=>s.classList.toggle('active',s.id===name));if(name==='music')loadLibrary();if(name==='speakers')renderRooms(true);$('main').scrollTop=0}
-$$('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
-$('#previous').innerHTML=icon('previous');$('#next').innerHTML=icon('next');$('#play').innerHTML=icon('play');$('#mute').innerHTML=icon('volume');
-setupSlider($('#volume'),value=>command('volume',{value}),v=>$('#volumeValue').innerHTML=v+'<small>%</small>');
+function nudgeVolume(delta){const value=Math.max(0,Math.min(100,(state.volume||0)+delta));state.volume=value;render();run('volume',{value})}
+
+// ---- tabs
+function tab(name){
+  $$('nav.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  $$('.tab').forEach(s=>s.classList.toggle('active',s.id===name));
+  if(name==='music')loadLibrary();
+  $('main').scrollTop=0;render();
+}
+$$('nav.tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+
+// ---- player
+$('#previous').innerHTML=icon('previous');$('#next').innerHTML=icon('next');$('#play').innerHTML=icon('play');$('#miniPlay').innerHTML=icon('play');$('#mute').innerHTML=icon('volume');
+setupSlider($('#volume'),value=>{state.volume=value;return command('volume',{value})},v=>$('#volumeValue').textContent=v,true);
 setupSlider($('#seek'),seconds=>command('seek',{seconds}),v=>$('#elapsed').textContent=clock(+v));
-$('#mute').onclick=()=>run('mute',{value:!state.muted});$('#volumePlus').onclick=()=>run('volume',{value:Math.min(100,(state.volume||0)+2)});
-$('#play').onclick=()=>run(state.playing?'pause':'play');$('#previous').onclick=()=>run('previous');$('#next').onclick=()=>run('next');$('#back').onclick=()=>run('seek',{seconds:Math.max(0,(state.position||0)-15)});$('#forward').onclick=()=>run('seek',{seconds:(state.position||0)+15});
-$('#jumpGo').onclick=()=>{const value=$('#jump').value.trim();if(!/^\d+(:[0-5]\d){1,2}$/.test(value)){notice('Enter a time like 24:30 or 1:04:30.',true);return}const parts=value.split(':').map(Number);run('seek',{seconds:parts.reduce((a,b)=>a*60+b,0)})};$('#jump').onkeydown=e=>{if(e.key==='Enter')$('#jumpGo').click()};
+$('#mute').onclick=()=>run('mute',{value:!state.muted});
+$('#play').onclick=$('#miniPlay').onclick=()=>run(state.playing?'pause':'play');
+$('#previous').onclick=()=>run('previous');$('#next').onclick=()=>run('next');
+$('#back').onclick=()=>run('seek',{seconds:Math.max(0,(state.position||0)-15)});$('#forward').onclick=()=>run('seek',{seconds:(state.position||0)+15});
+$('#jumpGo').onclick=()=>{const value=$('#jump').value.trim();if(!/^\d+(:[0-5]\d){1,2}$/.test(value)){notice('Enter a time like 24:30 or 1:04:30.',true);return}run('seek',{seconds:value.split(':').map(Number).reduce((a,b)=>a*60+b,0)})};
+$('#jump').onkeydown=e=>{if(e.key==='Enter')$('#jumpGo').click()};
 $('#bookmark').onclick=()=>run('bookmark');
 let finding=false, findingError='';
-async function reconnect(){
-  if(finding)return;finding=true;findingError='';render();
-  try{await command('reconnect');selection=null;await refresh()}
-  catch(e){findingError=e.message}
-  finally{finding=false;render()}
-}
+async function reconnect(){if(finding)return;finding=true;findingError='';render();try{await command('reconnect');await refresh()}catch(e){findingError=e.message}finally{finding=false;render()}}
 $('#connection').onclick=$('#reconnect').onclick=$('#findSpeakers').onclick=reconnect;
-$('#chooseRooms').onclick=$('#soundRooms').onclick=()=>tab('speakers');
-$('#closeRooms').onclick=()=>{selection=null;tab('playing')};
-$('#browseMusic').onclick=()=>{tab('music');$('#query').focus()};
-$('#group').onclick=async()=>{const ids=selection||state.selected||[];try{await command('group',{ids});selection=null;tab('playing');setTimeout(refresh,1000)}catch{}};
-$$('[data-preset]').forEach(b=>b.onclick=async()=>{try{await command('preset',{preset:b.dataset.preset});notice(b.textContent+' sound applied.')}catch{}});
+$('#pin').onclick=()=>{pinned=!pinned;$('#pin').classList.toggle('selected',pinned);window.webkit?.messageHandlers.native.postMessage({action:'pin',value:pinned})};
+
+// ---- rooms: the music follows the rooms you light up. The newest choice wins while speakers regroup.
+let roomTarget=null, roomBusy=false, homePlan=null, homeAsked=false, chipSignature='';
+const other=side=>side==='left'?'right':'left';
+function playingRooms(){return roomTarget||(state.rooms||[]).filter(r=>r.online&&r.coordinator===state.leader).map(r=>r.id)}
+async function listenIn(ids){
+  if(!ids.length){notice('Keep one room on. Use pause to stop the music.');return}
+  roomTarget=ids;render();if(roomBusy)return;roomBusy=true;
+  try{let sent;do{sent=roomTarget;const r=await api('/api/action',{action:'group',ids:sent});if(roomTarget===sent&&r.message)notice(r.message)}while(roomTarget!==sent)}
+  catch(e){notice(e.message,true)}
+  finally{roomBusy=false;roomTarget=null;await refresh()}
+}
+function setSide(room,side){if((room.side||'both')===side)return;room.side=side;render();run('side',{id:room.id,side})}
+function toggleRoom(id){
+  const room=(state.rooms||[]).find(r=>r.id===id);if(!room)return;
+  if(!room.online){notice(room.name+' is not reachable right now.',true);return}
+  const ids=new Set(playingRooms());
+  if(ids.has(id))ids.delete(id);else{ids.add(id);if(room.pair)setSide(room,'both')}
+  listenIn([...ids]);
+}
+function roomAt(place){return (state.rooms||[]).find(r=>state.layout?.[r.id]?.place===place)}
+function toggleSpeaker(room,mine){
+  if(!room.online){notice(room.name+' is not reachable right now.',true);return}
+  const on=playingRooms().includes(room.id),side=room.side||'both';
+  if(!on){setSide(room,mine);listenIn([...new Set([...playingRooms(),room.id])])}
+  else if(side==='both')setSide(room,other(mine));
+  else if(side===mine){if(playingRooms().length>1)toggleRoom(room.id);else notice('Keep one speaker on. Use pause to stop the music.')}
+  else setSide(room,'both');
+}
+// In a stereo pair the blueprint's first speaker plays `first` (left or right); the next plays the other side.
+const firstSide=room=>state.layout?.[room.id]?.first||'left';
+function sideFor(room,index){return index===0?firstSide(room):other(firstSide(room))}
+const cap=t=>t.charAt(0).toUpperCase()+t.slice(1);
+function speakerLabels(r){const place=state.layout?.[r.id]?.place,list=(homePlan?.speakers||[]).filter(s=>s.place===place),first=firstSide(r);return [list[0]?.label||first,list[1]?.label||other(first)]}
+function sideLabels(r){const first=firstSide(r),[a,b]=speakerLabels(r);return [[first,cap(a)],['both','Both'],[other(first),cap(b)]]}
+function sidePicker(r){
+  const pick=document.createElement('span');pick.className='sides';pick.setAttribute('role','group');pick.setAttribute('aria-label',r.name+' speakers');
+  for(const [side,label] of sideLabels(r)){const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',String((r.side||'both')===side));b.onclick=()=>setSide(r,side);pick.append(b)}
+  return pick;
+}
+const pickView=Home.create($('#home'),{mode:'pick',handlers:{room:place=>{const r=roomAt(place);if(r)toggleRoom(r.id)},speaker:(place,index)=>{const r=roomAt(place);if(r)toggleSpeaker(r,sideFor(r,index))}}});
+const waveView=Home.create($('#waves'),{mode:'waves',canvas:$('#wavesCanvas'),sample:delay=>Viz.bandsAt(delay)});
+let homeKey='';
+async function loadHome(force=false){
+  const key=(state.rooms||[]).map(r=>r.id).join();if(homeAsked&&!force&&key===homeKey)return;homeAsked=true;homeKey=key;
+  try{homePlan=await api('/api/home');pickView.setHome(homePlan);waveView.setHome(homePlan);chipSignature='';render()}catch{homeAsked=false}
+}
+// Blueprints: import a JSON file, export the current one as a starting point, or go back to the starter layout.
+window.importBlueprint=async text=>{try{await command('blueprint',{text});await loadHome(true)}catch{}};
+$('#blueprintImport').onclick=()=>{if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action:'blueprint'});else $('#blueprintFile').click()};
+$('#blueprintFile').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(file)window.importBlueprint(await file.text())};
+$('#blueprintExport').onclick=()=>{const {automatic,error,...plan}=homePlan||{},text=JSON.stringify(plan,null,1),name=slugify(plan.name||'home')+'.blueprint.json';if(window.webkit?.messageHandlers.native){window.webkit.messageHandlers.native.postMessage({action:'saveBlueprint',text,name});return}const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+const slugify=t=>String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'home';
+$('#blueprintReset').onclick=async()=>{try{await command('blueprintReset');await loadHome(true)}catch{}};
+function renderHome(){
+  const rooms=state.connected?(state.rooms||[]):[],playing=playingRooms(),places={};
+  if(state.connected)loadHome();
+  for(const r of rooms){const entry=state.layout?.[r.id];if(entry?.place)places[entry.place]={name:r.name,on:playing.includes(r.id),pending:!!roomTarget,online:r.online,pair:!!r.pair,side:r.side||'both',first:entry.first||'left'}}
+  pickView.update({places});
+  waveView.update({places:Object.fromEntries(Object.entries(places).map(([k,v])=>[k,{...v,pending:false}])),playing:!!state.playing});
+  const signature=JSON.stringify([rooms.map(r=>[r.id,r.name,r.online,r.side,!!r.pair]),playing,state.layout,!!roomTarget,!!homePlan]);
+  if(signature===chipSignature)return;chipSignature=signature;
+  const box=$('#chips');box.replaceChildren();
+  for(const r of rooms){
+    const on=playing.includes(r.id),chip=document.createElement('button');
+    chip.className='chip'+(on?' on':'');chip.textContent=r.name;chip.setAttribute('aria-pressed',String(on));chip.disabled=!r.online;chip.onclick=()=>toggleRoom(r.id);box.append(chip);
+    if(r.pair&&on)box.append(sidePicker(r));
+  }
+  // Setup: which room on the map each Sonos room is, and which paired speaker is by the window.
+  const place=$('#placement');place.replaceChildren();
+  if(homePlan?.rooms)for(const r of rooms){
+    const label=document.createElement('label');label.className='check';label.textContent=r.name+' is the';
+    const select=document.createElement('select');select.setAttribute('aria-label',r.name+' place on the map');
+    for(const p of [{id:'',name:'(not on the map)'},...homePlan.rooms.filter((p,i,all)=>all.findIndex(q=>q.name===p.name)===i)]){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o)}
+    select.value=state.layout?.[r.id]?.place||'';select.onchange=()=>run('place',{id:r.id,place:select.value});label.append(select);place.append(label);
+    if(r.pair){const [a,b]=speakerLabels(r),swap=document.createElement('button');swap.className='text-button';swap.textContent=`Swap ${r.name}: ${a} ↔ ${b} speakers`;swap.onclick=()=>run('place',{id:r.id,first:other(firstSide(r))});place.append(swap)}
+  }
+  $('#blueprintInfo').textContent=homePlan?(homePlan.error||(homePlan.automatic?'Starter layout, made from your Sonos rooms. Import a blueprint to draw your real home.':`Blueprint: ${homePlan.name} · ${homePlan.rooms.length} rooms · ${homePlan.speakers.length} speakers`)):'';
+  $('#blueprintReset').hidden=!homePlan||!!homePlan.automatic&&!homePlan.error;
+}
+
+// ---- sound: profiles for everything playing, then one card per room
+const PROFILES={balanced:[0,0,true],warm:[2,-1,true],bass:[8,1,true],voice:[-2,2,false]};
+$$('[data-preset]').forEach(b=>b.onclick=async()=>{
+  const [bass,treble,loudness]=PROFILES[b.dataset.preset];
+  for(const r of state.rooms||[])if(playingRooms().includes(r.id))Object.assign(r,{bass,treble,loudness});
+  soundSignature='';render();
+  try{await command('preset',{preset:b.dataset.preset})}catch{}
+});
 $('#trueplayHelp').onclick=()=>{const url='https://support.sonos.com/article/tune-your-sonos-speakers-with-trueplay';if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action:'openURL',url});else window.open(url,'_blank','noopener')};
-$('#pin').onclick=()=>{pinned=!pinned;$('#pin').classList.toggle('selected',pinned);$('#pin').textContent=pinned?'On top ✓':'Keep on top';window.webkit?.messageHandlers.native.postMessage({action:'pin',value:pinned})};
+let soundSignature='';
+function profileOf(r){return Object.keys(PROFILES).find(k=>{const [b,t,l]=PROFILES[k];return r.bass===b&&r.treble===t&&!!r.loudness===l})||''}
+function renderSound(){
+  const playing=playingRooms(),rooms=(state.connected?(state.rooms||[]):[]).slice().sort((a,b)=>playing.includes(b.id)-playing.includes(a.id));
+  const active=rooms.filter(r=>playing.includes(r.id)),current=new Set(active.map(profileOf));
+  $$('[data-preset]').forEach(b=>{b.setAttribute('aria-pressed',String(current.size===1&&current.has(b.dataset.preset)));b.disabled=!active.length});
+  $('#soundWhere').textContent=active.length?'Playing in '+active.map(r=>r.name).join(' + '):'';
+  if(!$('#sound').classList.contains('active'))return;
+  if([...editing].some(e=>$('#rooms').contains(e))||$$('#rooms select').includes(document.activeElement))return;
+  const signature=JSON.stringify([rooms,playing,state.layout]);if(signature===soundSignature)return;soundSignature=signature;
+  const box=$('#rooms');box.replaceChildren();
+  if(!rooms.length){const p=document.createElement('p');p.className='empty';p.textContent='Your rooms will appear here when Sonos is nearby.';box.append(p);return}
+  for(const r of rooms){
+    const on=playing.includes(r.id),card=document.createElement('article');card.className='room-card'+(on?' on':'');
+    const head=document.createElement('div');head.className='room-head';
+    head.innerHTML='<div><strong></strong><small></small></div>';
+    head.querySelector('strong').textContent=r.name;
+    head.querySelector('small').textContent=!r.online?'Not reachable':on?(r.pair?'Playing · stereo pair':'Playing'):'Not playing';
+    const toggle=document.createElement('button');toggle.className='chip'+(on?' on':'');toggle.textContent=on?'On':'Off';toggle.setAttribute('aria-pressed',String(on));toggle.setAttribute('aria-label',(on?'Stop playing in ':'Play in ')+r.name);toggle.disabled=!r.online;toggle.onclick=()=>toggleRoom(r.id);head.append(toggle);
+    card.append(head);
+    if(r.pair&&on){const row=document.createElement('div');row.className='control-row';const label=document.createElement('span');label.textContent='Speakers';row.append(label,sidePicker(r));card.append(row)}
+    const slider=(label,field,min,max,value,send,format,centered)=>{
+      const row=document.createElement('div');row.className='control-row slider-row';
+      const name=document.createElement('label');name.textContent=label;
+      const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.value=value;input.disabled=!r.online;input.setAttribute('aria-label',r.name+' '+label.toLowerCase());if(centered)input.classList.add('centered');
+      const out=document.createElement('output');out.textContent=format(value);
+      setupSlider(input,send,v=>{out.textContent=format(+v);r[field]=+v},true);
+      if(centered)input.ondblclick=()=>{input.value=0;fill(input);out.textContent=format(0);r[field]=0;send(0)};
+      row.append(name,input,out);return row;
+    };
+    const signed=v=>(v>0?'+':'')+v;
+    card.append(slider('Volume','volume',0,100,r.volume||0,v=>command('volume',{id:r.id,value:v}),v=>v+'%'));
+    card.append(slider('Bass','bass',-10,10,r.bass||0,v=>command('tune',{id:r.id,field:'bass',value:v}),signed,true));
+    card.append(slider('Treble','treble',-10,10,r.treble||0,v=>command('tune',{id:r.id,field:'treble',value:v}),signed,true));
+    const switches=document.createElement('div');switches.className='switches';
+    for(const [field,title,hint] of [['loudness','Loudness','Fuller bass at low volume'],['trueplay','Trueplay','Your measured room tuning']]){
+      if(field==='trueplay'&&!r.calibrated)continue;
+      const label=document.createElement('label');label.className='switch';label.title=hint;
+      const input=document.createElement('input');input.type='checkbox';input.checked=!!r[field];input.disabled=!r.online;input.onchange=()=>{r[field]=input.checked;run('tune',{id:r.id,field,value:input.checked})};
+      label.append(input,document.createTextNode(title));switches.append(label);
+    }
+    const reset=document.createElement('button');reset.className='text-button';reset.textContent='Reset to flat';reset.disabled=!r.online;
+    reset.onclick=async()=>{Object.assign(r,{bass:0,treble:0});soundSignature='';renderSound();await run('tune',{id:r.id,field:'bass',value:0});await run('tune',{id:r.id,field:'treble',value:0})};
+    switches.append(reset);card.append(switches);box.append(card);
+  }
+  const calibrated=rooms.filter(r=>playing.includes(r.id)&&r.calibrated).length;
+  $('#trueplayInfo').textContent=calibrated?'Saved room tuning is available. Switch it on in the room card.':'Measure your room in the Sonos phone app. You can switch the saved tuning on here afterwards.';
+}
+
+// ---- music library
 $('#addFolder').onclick=()=>{if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action:'folder'});else notice('Open the Mac app to choose a folder.')};
 window.addMusicFolder=path=>command('folder',{path}).then(()=>loadLibrary()).catch(()=>{});
 $('#rescan').onclick=async()=>{try{notice('Finding music…');const r=await command('scan');notice(`${r.count} music files found.`);loadLibrary()}catch{}};
@@ -78,8 +226,8 @@ $('#searchForm').onsubmit=e=>{e.preventDefault();clearTimeout(queryTimer);loadLi
 async function loadLibrary(){const version=++queryVersion;try{const r=await api('/api/library?q='+encodeURIComponent($('#query').value));if(version!==queryVersion)return;libraryItems=r.items;renderLibrary();$('#searchInfo').textContent=`${r.items.length} matches · on this Mac`}catch(e){if(version===queryVersion)notice(e.message,true)}}
 async function playItem(item,withVideo=false){
   if(state.preparation?.active)return;
-  if(withVideo&&item.id===state.currentId){showVideo();tab('playing');return}
-  try{const result=await command('playFile',{id:item.id,video:withVideo});if(result.preparing)state.preparation={active:true,id:item.id,title:item.title,progress:0};tab('playing');render()}catch{}
+  if(withVideo&&item.id===state.currentId){nativeVideoAction('showVideo');tab('playing');return}
+  try{const result=await command('playFile',{id:item.id,video:withVideo});if(result.preparing)state.preparation={active:true,id:item.id,title:item.title,progress:0};tab('playing')}catch{}
 }
 function renderLibrary(){
   const list=$('#library');list.replaceChildren();
@@ -94,12 +242,10 @@ function renderLibrary(){
     list.append(row);
   }
 }
+
+// ---- video (native player above the controls)
 let nativeVideo=null;
-function nativeVideoAction(action){
-  if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action});
-  else notice('Open Roomtone on your Mac to show video.');
-}
-function showVideo(){nativeVideoAction('showVideo')}
+function nativeVideoAction(action){if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action});else notice('Open Play Room on your Mac to show video.')}
 function renderVideo(){
   const v=nativeVideo||state.video||{};
   $('#openVideo').textContent=v.active?'Hide video · ⇧⌘V':'Show video · ⇧⌘V';
@@ -107,80 +253,190 @@ function renderVideo(){
   $('#videoControls').hidden=!v.active;
   $('#videoStatus').textContent=v.message||'Sound stays on Sonos.';
 }
-window.setVideoLayout=visible=>{document.body.classList.toggle('video-mode',visible)};
-$('#hideVideo').onclick=()=>nativeVideoAction('hideVideo');
+window.setVideoLayout=visible=>{document.body.classList.toggle('video-mode',visible);if(visible)tab('playing')};
 window.nativeVideoChanged=value=>{nativeVideo=value;renderVideo()};
 $('#openVideo').onclick=()=>nativeVideoAction('toggleVideo');
 $('#videoOffset').onchange=()=>{const value=Number($('#videoOffset').value);if(Number.isFinite(value))run('videoOffset',{value})};
-let roomSignature='';
-function renderRooms(force=false){
-  if(!$('#speakers').classList.contains('active'))return;
-  const rooms=state.connected?(state.rooms||[]):[];
-  const signature=JSON.stringify([rooms,selection,state.selected]);
-  if(!force&&signature===roomSignature)return;
-  if([...editing].some(e=>$('#rooms').contains(e)))return;
-  // Keep focused sound controls stable during background updates.
-  if(!force&&$$('#rooms details').some(d=>d.contains(document.activeElement)))return;
-  roomSignature=signature;
-  const open=new Set($$('#rooms details[open]').map(d=>d.dataset.id));
-  const box=$('#rooms');box.replaceChildren();
-  if(!rooms.length){const p=document.createElement('p');p.className='empty';p.textContent='Your rooms will appear here when Sonos is nearby.';box.append(p)}
-  for(const r of rooms){
-    const row=document.createElement('div');row.className='room';
-    const chosen=(selection||state.selected||[]).includes(r.id);
-    const name=r.name+(rooms.filter(d=>d.name===r.name).length>1?' · '+(rooms.indexOf(r)+1):'');
-    row.innerHTML='<button class="room-choice"><span class="speaker-mark" aria-hidden="true">▥</span><span class="room-label"><strong></strong><small></small></span><span class="room-check" aria-hidden="true"></span></button><details><summary>Volume & sound</summary><div class="room-volume"><input type="range" min="0" max="100"><output></output></div></details>';
-    const choice=row.querySelector('.room-choice');choice.classList.toggle('selected',chosen);choice.setAttribute('aria-pressed',String(chosen));choice.setAttribute('aria-label',name);choice.disabled=!r.online;
-    row.querySelector('strong').textContent=name;
-    row.querySelector('small').textContent=!r.online?'Unavailable':r.coordinator===state.leader?'Connected':'Available';
-    row.querySelector('.room-check').textContent=chosen?'✓':'+';
-    choice.onclick=()=>{selection=selection||[...(state.selected||[])];selection=chosen?selection.filter(x=>x!==r.id):[...new Set([...selection,r.id])];renderRooms(true)};
-    const output=row.querySelector('output');output.textContent=(r.volume??'—')+'%';
-    const slider=row.querySelector('input[type=range]');slider.setAttribute('aria-label',name+' volume');slider.value=r.volume||0;slider.disabled=!r.online;
-    setupSlider(slider,value=>command('volume',{id:r.id,value}),v=>output.textContent=v+'%');
-    const details=row.querySelector('details');details.dataset.id=r.id;details.open=open.has(r.id);
-    for(const field of ['bass','treble']){
-      const div=document.createElement('div');div.className='eq';div.innerHTML='<label></label><input type="range" min="-10" max="10"><output></output>';
-      div.querySelector('label').textContent=field[0].toUpperCase()+field.slice(1);
-      const input=div.querySelector('input');input.setAttribute('aria-label',name+' '+field);input.value=r[field]||0;input.disabled=!r.online;div.querySelector('output').textContent=r[field]||0;
-      setupSlider(input,value=>command('tune',{id:r.id,field,value}),v=>div.querySelector('output').textContent=v);details.append(div);
-    }
-    for(const [field,title] of [['loudness','Fuller sound at low volume'],['trueplay','Use saved room tuning']]){
-      const label=document.createElement('label');label.className='check';label.textContent=title;
-      const input=document.createElement('input');input.type='checkbox';input.checked=!!r[field];input.disabled=!r.online||(field==='trueplay'&&!r.calibrated);input.onchange=()=>run('tune',{id:r.id,field,value:input.checked});label.append(input);details.append(label);
-    }
-    box.append(row);
-  }
-  const chosen=selection||state.selected||[];
-  $('#group').disabled=!state.connected||!chosen.length;
-  $('#group').textContent=chosen.length>1?'Listen in '+chosen.length+' rooms':'Use this room';
-  const calibrated=rooms.filter(r=>chosen.includes(r.id)&&r.calibrated).length;
-  $('#trueplayInfo').textContent=calibrated?'Saved room tuning is available. Open the room’s sound controls to use it.':'Measure your room in the Sonos phone app. You can use saved tuning here afterwards.';
-}
-function render(){
-const connected=state.connected;
-const prep=state.preparation||{};
-$('#preparation').hidden=!prep.active&&!prep.error;
-$('#preparationTitle').textContent=prep.error?'Playback needs attention':'Preparing '+(prep.title||'audio');
-$('#preparationProgress').hidden=!prep.active;$('#preparationProgress').value=prep.progress||0;
-$('#preparationCopy').textContent=prep.error||(prep.progress>=100?'Starting your speakers…':`${prep.progress||0}% · The first play can take a few minutes. Next time will be faster.`);
-$$('.song-row button').forEach(b=>b.disabled=!!prep.active||!connected);
-$('#openVideo').hidden=!state.hasVideo;$('#openVideo').disabled=!connected||!!prep.active;
-renderVideo();
-if(document.activeElement!==$('#videoOffset'))$('#videoOffset').value=state.videoOffset||0;
 
-$('#connection').classList.toggle('online',connected);
-$('#connection span').textContent=finding?'Finding…':connected?'Connected':'Reconnect';
-$('#connection').disabled=finding;
-$('#connectionHelp').hidden=!!connected&&!finding;
-$('#connectionTitle').textContent=finding?'Finding nearby Sonos…':'Let’s connect';
-$('#connectionCopy').textContent=finding?'Checking the speakers on this Wi-Fi.':findingError||'Join the same Wi-Fi as your Sonos. We’ll connect automatically.';
-for(const id of ['reconnect','findSpeakers']){$('#'+id).disabled=finding;$('#'+id).textContent=finding?'Finding speakers…':id==='reconnect'?'Find speakers again':'Find speakers'}
-const names=[...new Set(state.groupNames||[])];
-$('#roomName').textContent=connected?(names.length===1?names[0]:names.length+' rooms'):'Choose your rooms';
-$('#groupLabel').textContent=connected?(names.length>1?names.join(' + '):'Connected · change rooms'):'Connect on this Wi-Fi';
-if(selection&&selection.length&&!selection.some(id=>(state.rooms||[]).some(r=>r.id===id)))selection=null;
-if(!editing.has($('#volume')))$('#volumeValue').innerHTML=(connected?state.volume:'—')+'<small>%</small>';setSlider($('#volume'),state.volume||0);$('#volume').disabled=!connected;$('#mute').innerHTML=icon(state.muted?'mute':'volume');$('#mute').setAttribute('aria-label',state.muted?'Unmute group':'Mute group');$('#play').innerHTML=icon(state.playing?'pause':'play');$('#play').setAttribute('aria-label',state.playing?'Pause':'Play');$('#playState').textContent=!connected?'READY WHEN YOU ARE':state.playing?'NOW PLAYING':'ON YOUR SONOS';$('#title').textContent=(connected?state.title||'A little music?':'A little music?');setSlider($('#seek'),state.position||0,state.duration||1);$('#seek').disabled=!connected||!state.duration;if(!editing.has($('#seek')))$('#elapsed').textContent=clock(state.position);$('#duration').textContent=clock(state.duration);for(const id of ['play','previous','next','back','forward','jumpGo','mute','volumePlus'])$('#'+id).disabled=!connected;for(const id of ['previous','next'])$('#'+id).disabled=!connected||!!prep.active;$('#bookmark').disabled=!connected||!state.currentId;$('#statusLine').textContent=state.busy||(connected?'Ready · '+state.libraryCount+' music files':'Looking for your Sonos');$$('[data-preset]').forEach(b=>b.disabled=!connected);$('#group').disabled=!connected||!(selection||state.selected||[]).length;const marks=$('#bookmarks');const signature=JSON.stringify(state.bookmarks||[]);if(marks.dataset.signature!==signature){marks.dataset.signature=signature;marks.replaceChildren();for(const m of state.bookmarks||[]){const b=document.createElement('button');b.textContent=m.name;b.title='Play from '+clock(m.time)+' · Option-click to remove';b.onclick=e=>e.altKey?run('removeBookmark',{time:m.time}):run('seek',{seconds:m.time});marks.append(b)}}renderRooms()}
-let refreshing=false;async function refresh(){if(refreshing)return;refreshing=true;try{state=await api('/api/state');if(state.updated&&Date.now()/1000-state.updated>15){state.connected=false;state.error='Checking your speakers…'}render()}catch(e){state.connected=false;state.error='Connecting to your controls…';render()}finally{refreshing=false}}
-document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey||!state.connected)return;const actions={'v':()=>$('#openVideo').click(),' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),ArrowUp:()=>run('volume',{value:Math.min(100,state.volume+2)}),ArrowDown:()=>run('volume',{value:Math.max(0,state.volume-2)})};if(actions[e.key]){e.preventDefault();actions[e.key]()}});
+// ---- save from a link (yt-dlp). Choices are remembered on this Mac.
+const linkChoice={kind:'audio',quality:'best',...JSON.parse(localStorage.getItem('playroom-link')||'{}')};
+function segmented(id,key){
+  const group=$('#'+id),sync=()=>group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===linkChoice[key])));
+  group.querySelectorAll('button').forEach(b=>b.onclick=()=>{linkChoice[key]=b.dataset.value;saveLinkChoice();sync();linkHint()});sync();
+}
+function saveLinkChoice(){linkChoice.fmt=$('#fmt').value;linkChoice.size=$('#sizeLimit').value;localStorage.setItem('playroom-link',JSON.stringify(linkChoice))}
+const VIDEO_FORMAT='<option value="mp4">MP4 · H.264, plays smoothly here</option>';let audioFormats=$('#fmt').innerHTML;
+function linkHint(){
+  const video=linkChoice.kind==='video';
+  if(video&&$('#fmt').value!=='mp4'){audioFormats=$('#fmt').innerHTML;$('#fmt').innerHTML=VIDEO_FORMAT}
+  if(!video&&$('#fmt').value==='mp4'){$('#fmt').innerHTML=audioFormats;$('#fmt').value=linkChoice.fmt&&linkChoice.fmt!=='mp4'?linkChoice.fmt:'m4a'}
+  const lossless=['flac','wav'].includes($('#fmt').value);
+  $('#quality').querySelectorAll('button').forEach(b=>b.disabled=!video&&lossless);
+  const sizes={low:'about 0.5 MB a minute',medium:'about 1 MB a minute',best:'about 2 MB a minute'},pictures={low:'480p',medium:'720p',best:'up to 1080p'};
+  $('#linkHint').textContent=video?`Video at ${pictures[linkChoice.quality]}, with sound. Plays on your speakers with the picture here.`:lossless?'Lossless keeps the original sound exactly. Files are large; quality does not apply.':`Music only, ${sizes[linkChoice.quality]}.`;
+}
+segmented('kind','kind');segmented('quality','quality');
+if(linkChoice.size)$('#sizeLimit').value=linkChoice.size;
+if(linkChoice.kind==='video')linkHint();else if(linkChoice.fmt&&linkChoice.fmt!=='mp4')$('#fmt').value=linkChoice.fmt;
+$('#fmt').onchange=$('#sizeLimit').onchange=()=>{saveLinkChoice();linkHint()};linkHint();
+$('#linkForm').onsubmit=async e=>{
+  e.preventDefault();saveLinkChoice();
+  try{await command('download',{url:$('#link').value.trim(),kind:linkChoice.kind,fmt:$('#fmt').value,quality:linkChoice.quality,size:$('#sizeLimit').value,playlist:$('#playlist').checked});$('#link').value='';refresh()}catch{}
+};
+$('#downloadCancel').onclick=()=>run('cancelDownload');
+let lastDownload='';
+function renderDownload(){
+  const d=state.download||{},box=$('#downloadStatus');
+  box.hidden=!d.active&&!d.message;
+  $('#downloadTitle').textContent=d.active?'Saving from your link':d.error?'Download needs attention':'Download finished';
+  $('#downloadProgress').hidden=!d.active;$('#downloadProgress').value=d.progress||0;
+  $('#downloadCopy').textContent=d.message||'';$('#downloadCancel').hidden=!d.active;$('#linkGo').disabled=!!d.active;
+  const key=JSON.stringify([d.active,d.files]);
+  if(!d.active&&d.files?.length&&lastDownload&&key!==lastDownload&&$('#music').classList.contains('active'))loadLibrary();
+  lastDownload=key;
+}
+
+// ---- live spectrum. Ideas from cava (MIT): bars fall under gravity, and each peak spreads into its
+// neighbours ("monstercat" smoothing). Drawn as a dot matrix of tiny shapes on a canvas.
+const Viz=(()=>{
+  const BARS=48,ROWS=26,REFLECT=5,calm=matchMedia('(prefers-reduced-motion: reduce)');
+  // Colour follows pitch, low to high: magenta bass, amber mids, cyan highs, violet air.
+  const STOPS=[[255,45,120],[255,110,60],[255,196,64],[110,232,140],[64,210,255],[150,130,255]];
+  const colourAt=t=>{const x=t*(STOPS.length-1),i=Math.min(STOPS.length-2,Math.floor(x)),f=x-i;return STOPS[i].map((v,k)=>Math.round(v+(STOPS[i+1][k]-v)*f))};
+  const COLOURS=[...Array(BARS)].map((_,c)=>colourAt(c/(BARS-1)));
+  let data=null,meta=null,low=null,span=null,loadedFor='',loading=false,retry=0,raf=0,last=0,message='';
+  let level=new Array(BARS).fill(0),fall=new Array(BARS).fill(0),peak=new Array(BARS).fill(0);
+  async function load(id){
+    if(loading)return;loading=true;
+    try{
+      const res=await fetch('/api/spectrum',{headers:{'X-Playroom-Token':token}});
+      if(res.status===200){meta=JSON.parse(res.headers.get('X-Spectrum'));data=new Uint8Array(await res.arrayBuffer());loadedFor=id;calibrate();message=''}
+      else{data=null;loadedFor='';const r=await res.json().catch(()=>({}));message=r.message||'';retry=Date.now()+2500}
+    }catch{retry=Date.now()+4000}finally{loading=false}
+  }
+  // Each band gets its own floor and ceiling, so quiet highs move as much as loud bass.
+  function calibrate(){
+    const B=meta.bands,cols=meta.columns,step=Math.max(1,Math.floor(cols/4000));low=[];span=[];
+    for(let b=0;b<B;b++){const v=[];for(let c=0;c<cols;c+=step)v.push(data[c*B+b]);v.sort((x,y)=>x-y);const lo=v[Math.floor(v.length*.4)],hi=v[Math.min(v.length-1,Math.floor(v.length*.997))];low.push(lo);span.push(Math.max(8,hi-lo))}
+  }
+  function position(){let p=state.position||0;if(state.playing&&state.updated)p+=Math.max(0,Date.now()/1000-state.updated);return p}
+  function bands(p){
+    if(!data)return null;
+    const B=meta.bands,x=Math.max(0,p)*meta.rate,c=Math.min(meta.columns-2,Math.max(0,Math.floor(x))),t=x-c,out=new Array(B);
+    for(let b=0;b<B;b++){const v=data[c*B+b]*(1-t)+data[(c+1)*B+b]*t;out[b]=Math.pow(Math.max(0,Math.min(1,(v-low[b])/span[b])),1.6)}
+    return out;
+  }
+  const avg=(a,from,to)=>{let s=0;for(let i=from;i<to;i++)s+=a[i];return s/(to-from)};
+  // For the room waves: what was playing `delay` seconds ago, as bass, mids and highs.
+  function bandsAt(delay){const b=bands(position()-delay);return b&&{bass:avg(b,0,10),mids:avg(b,10,22),highs:avg(b,22,32)}}
+  function step(now){
+    const dt=Math.min(.1,(now-(last||now))/1000);last=now;
+    const b=bands(position()),B=b.length,target=new Array(BARS);
+    for(let i=0;i<BARS;i++){const x=i/(BARS-1)*(B-1),j=Math.min(B-2,Math.floor(x)),f=x-j;target[i]=b[j]*(1-f)+b[j+1]*f}
+    for(let i=0;i<BARS;i++)for(let j=0;j<BARS;j++){if(i===j)continue;const spread=target[i]/Math.pow(2.2,Math.abs(i-j));if(spread>target[j])target[j]=spread}   // monstercat
+    for(let i=0;i<BARS;i++){
+      if(target[i]>=level[i]){level[i]=target[i];fall[i]=0}else{fall[i]+=dt*7;level[i]=Math.max(target[i],level[i]-fall[i]*dt)}   // gravity
+      peak[i]=level[i]>=peak[i]?level[i]:Math.max(level[i],peak[i]-dt*.5);
+    }
+  }
+  function frame(now){
+    raf=0;
+    if(!data||!state.playing||document.hidden){draw(true);mark(true);return}
+    if(calm.matches&&now-last<400){raf=requestAnimationFrame(frame);return}
+    step(now);draw(false);mark(false);raf=requestAnimationFrame(frame);
+  }
+  function canvas(el){
+    const dpr=devicePixelRatio||1,w=el.clientWidth,h=el.clientHeight;
+    if(el.width!==Math.round(w*dpr)||el.height!==Math.round(h*dpr)){el.width=Math.round(w*dpr);el.height=Math.round(h*dpr)}
+    const g=el.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);return [g,w,h];
+  }
+  function draw(still){
+    const el=$('#viz');if(!el||!el.clientWidth)return;
+    const [g,w,h]=canvas(el),cw=w/BARS,ch=h/(ROWS+REFLECT+1),base=ch*ROWS,dot=Math.min(cw,ch)*.34;
+    for(let i=0;i<BARS;i++){
+      const [R,G,B]=COLOURS[i],x=cw*(i+.5),filled=still?0:level[i]*ROWS,top=still?0:peak[i]*ROWS;
+      for(let r=0;r<ROWS;r++){
+        const y=base-ch*(r+.5),amount=Math.max(0,Math.min(1,filled-r));
+        if(amount<=0){g.fillStyle='#1b1b1b';g.fillRect(x-.6,y-.6,1.2,1.2);continue}   // the empty grid: tiny specks
+        const light=.45+.55*(r/ROWS);g.fillStyle=`rgb(${R*light|0},${G*light|0},${B*light|0})`;
+        g.beginPath();g.arc(x,y,dot*(.45+.55*amount),0,Math.PI*2);g.fill();
+      }
+      if(top>filled+.6){const y=base-ch*(Math.min(ROWS-1,Math.floor(top))+.5);g.fillStyle='#f2f2f2';g.fillRect(x-dot*.8,y-dot*.35,dot*1.6,dot*.7)}   // peak cap
+      for(let r=0;r<REFLECT;r++){   // a faint mirror under the line
+        const amount=Math.max(0,Math.min(1,filled-r));if(amount<=0)continue;
+        const y=base+ch*(r+1),fade=.22*(1-r/REFLECT);g.fillStyle=`rgba(${R},${G},${B},${fade})`;g.beginPath();g.arc(x,y,dot*.55*amount,0,Math.PI*2);g.fill();
+      }
+    }
+    g.fillStyle='#2a2a2a';g.fillRect(0,base+ch*.25,w,1);
+    const msg=$('#vizMessage');msg.textContent=still?message:'';
+  }
+  // A tiny four-bar spectrum beside the name: the app's heartbeat.
+  function mark(still){
+    const el=$('#mark');if(!el)return;const [g,w,h]=canvas(el);
+    for(let c=0;c<4;c++){
+      const v=still?.12:Math.max(level[c*12],level[c*12+4]||0,level[c*12+8]||0),[R,G,B]=colourAt(c/3),bh=Math.max(2,v*h);
+      g.fillStyle=still?'#4a4a4a':`rgb(${R},${G},${B})`;g.fillRect(c*(w/4)+1,h-bh,w/4-3,bh);
+    }
+  }
+  function fit(){}
+  function update(){
+    const id=state.connected&&state.currentId?state.currentId:'';
+    if(!id){data=null;loadedFor='';message='';draw(true);mark(true);return}
+    if(id!==loadedFor&&!loading&&Date.now()>retry){message='Listening to the track…';load(id)}
+    if(!state.playing){draw(true);mark(true)}
+    if(data&&state.playing&&!raf){last=0;raf=requestAnimationFrame(frame)}
+    waveView.start();
+  }
+  addEventListener('resize',()=>draw(!state.playing));document.addEventListener('visibilitychange',update);
+  return {update,fit,bandsAt};
+})();
+
+// ---- render everything from the latest state
+function render(){
+  const connected=state.connected,prep=state.preparation||{};
+  $('#preparation').hidden=!prep.active&&!prep.error;
+  $('#preparationTitle').textContent=prep.error?'Playback needs attention':'Preparing '+(prep.title||'audio');
+  $('#preparationProgress').hidden=!prep.active;$('#preparationProgress').value=prep.progress||0;
+  $('#preparationCopy').textContent=prep.error||(prep.progress>=100?'Starting your speakers…':`${prep.progress||0}% · The first play can take a few minutes. Next time will be faster.`);
+  $$('.song-row button').forEach(b=>b.disabled=!!prep.active||!connected);
+  $('#openVideo').hidden=!state.hasVideo;$('#openVideo').disabled=!connected||!!prep.active;
+  renderVideo();
+  if(document.activeElement!==$('#videoOffset'))$('#videoOffset').value=state.videoOffset||0;
+  $('#connection').classList.toggle('online',!!connected);
+  $('#connection span').textContent=finding?'Finding…':connected?'Connected':'Reconnect';
+  $('#connection').disabled=finding;
+  $('#connectionHelp').hidden=!!connected&&!finding;
+  $('#connectionTitle').textContent=finding?'Finding nearby Sonos…':'Let’s connect';
+  $('#connectionCopy').textContent=finding?'Checking the speakers on this Wi-Fi.':findingError||'Join the same Wi-Fi as your Sonos. We’ll connect automatically.';
+  for(const id of ['reconnect','findSpeakers']){$('#'+id).disabled=finding;$('#'+id).textContent=finding?'Finding speakers…':id==='reconnect'?'Find speakers again':'Find speakers'}
+  const here=(state.rooms||[]).filter(r=>playingRooms().includes(r.id)).map(r=>r.name),where=connected?(here.join(' + ')||'Choose a room'):'Not connected';
+  $('#roomName').textContent=roomTarget?'Moving the music…':where;
+  $('#whereLine').textContent=connected&&here.length?'in '+here.join(' + '):'';
+  $('#groupLabel').textContent=!connected?'Connect on this Wi-Fi to choose rooms.':roomTarget?'Moving the music…':'Tap a room or a speaker to play there. The music moves with you.';
+  renderHome();renderSound();
+  if(!editing.has($('#volume')))$('#volumeValue').textContent=connected?state.volume:'—';
+  setSlider($('#volume'),state.volume||0);$('#volume').disabled=!connected;
+  $('#mute').innerHTML=icon(state.muted?'mute':'volume');$('#mute').setAttribute('aria-label',state.muted?'Unmute':'Mute');
+  for(const id of ['play','miniPlay']){$('#'+id).innerHTML=icon(state.playing?'pause':'play');$('#'+id).setAttribute('aria-label',state.playing?'Pause':'Play');$('#'+id).disabled=!connected}
+  const title=connected?state.title||'A little music?':'A little music?';
+  $('#playState').textContent=!connected?'READY WHEN YOU ARE':state.playing?'NOW PLAYING':'PAUSED';
+  $('#title').textContent=title;$('#miniTitle').textContent=connected&&state.currentId?title:'Nothing playing';
+  setSlider($('#seek'),state.position||0,state.duration||1);$('#seek').disabled=!connected||!state.duration;
+  if(!editing.has($('#seek')))$('#elapsed').textContent=clock(state.position);$('#duration').textContent=clock(state.duration);
+  for(const id of ['previous','next','back','forward','jumpGo'])$('#'+id).disabled=!connected||(['previous','next'].includes(id)&&!!prep.active);
+  $('#bookmark').disabled=!connected||!state.currentId;
+  $('#statusLine').textContent=state.busy||(connected?'Ready · '+state.libraryCount+' music files':'Looking for your Sonos');
+  const marks=$('#bookmarks'),signature=JSON.stringify(state.bookmarks||[]);
+  if(marks.dataset.signature!==signature){marks.dataset.signature=signature;marks.replaceChildren();for(const m of state.bookmarks||[]){const b=document.createElement('button');b.textContent=m.name;b.title='Play from '+clock(m.time)+' · Option-click to remove';b.onclick=e=>e.altKey?run('removeBookmark',{time:m.time}):run('seek',{seconds:m.time});marks.append(b)}}
+  renderDownload();Viz.fit();Viz.update();
+}
+let refreshing=false;
+async function refresh(){if(refreshing)return;refreshing=true;try{state=await api('/api/state');if(state.updated&&Date.now()/1000-state.updated>15){state.connected=false;state.error='Checking your speakers…'}render()}catch(e){state.connected=false;state.error='Connecting to your controls…';render()}finally{refreshing=false}}
+document.addEventListener('keydown',e=>{
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey||!state.connected)return;
+  const keys={'v':()=>$('#openVideo').click(),' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),ArrowUp:()=>nudgeVolume(2),ArrowDown:()=>nudgeVolume(-2),'1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('sound'),'5':()=>tab('visual')};
+  if(keys[e.key]){e.preventDefault();keys[e.key]()}
+});
+// Deep link: ?tab=sound opens that tab (handy for docs and screenshots).
+{const start=new URLSearchParams(location.search).get('tab');const names={listen:'playing',music:'music',rooms:'speakers',sound:'sound',visual:'visual'};if(names[start])tab(names[start])}
 setInterval(refresh,1800);refresh();

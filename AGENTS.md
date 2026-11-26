@@ -1,18 +1,25 @@
-# Roomtone
+# Play Room
 
 Purpose: a small macOS Sonos controller with optional silent video above its controls.
 Keep it lightweight. No Electron, web framework, cloud service, account, or AI search.
 
 - `App.swift`: AppKit window, WKWebView, menu, and local controller lifecycle.
 - `NativeVideo.swift`: retained AVPlayer, speaker-clock sync, fast show/hide.
-- `web/`: plain HTML, CSS, and JavaScript controls.
+- `web/`: plain HTML, CSS, and JavaScript controls. `home.js` draws the clickable 3D home map (SVG, no libraries) from an optional `home.json` in Application Support.
 - `server.py`, `sonos.py`: authenticated loopback API (8776), discovery, speaker commands.
 - `media.py`: network audio server (8775), registered files only, byte-range seeking.
-- `library.py`, `video.py`: local search and cached FFmpeg preparation.
-- `build.sh`: builds `dist/Roomtone.app`; `install.sh` installs it and its audio helper.
+- `library.py`, `video.py`: local search and cached FFmpeg preparation; software-only video (AV1, VP9, >1440p) gets a one-time 1080p H.264 copy.
+- `blueprint.py`: checks blueprints (the home format, docs/wiki/Blueprints.md) and builds the starter layout.
+- `spectrum.py`: one-time FFmpeg frequency map per prepared track (10 slices/s, 32 bands) for the live visualizer.
+- `downloads.py`: optional yt-dlp downloads (format, quality, size limit) into ~/Music/Play Room Downloads.
+- `build.sh`: builds `dist/Play Room.app`; `install.sh` installs it and its audio helper.
+- `scripts/demo_server.py`: the interface with pretend speakers; `scripts/screenshots.sh` for README images.
+
+Wiki: docs/wiki/Home.md.
 
 Checks: `python3 -m unittest discover -v` and `./build.sh` on macOS with FFmpeg.
 Tests use temporary data and mock speakers. Never change real speaker playback in automated tests.
 Keep video muted with audio tracks disabled. Hiding video must not stop Sonos or reload the player.
 Keep controller authentication and registered-file restrictions. Do not commit media, settings, logs, or personal paths.
-Use only system frameworks and the Python standard library; FFmpeg stays an external dependency.
+Use only system frameworks and the Python standard library; FFmpeg and yt-dlp stay external dependencies.
+Blueprints of real homes are personal: keep `home.json` out of the repo. Colour is reserved for the music; the rest stays monochrome.

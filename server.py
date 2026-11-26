@@ -1,5 +1,5 @@
 """Local, loopback-only Sonos control. Audio is served separately by media.py."""
-import os,json,time,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,logging,signal,sys
+import os,re,json,time,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,logging,signal,sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
@@ -7,12 +7,15 @@ from sonos import soap,discover,topology,seconds,timestamp
 from media import STORE
 import library
 from video import NativeVideo
+import downloads
+import blueprint
+from spectrum import Spectrum
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
 DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None}
 config={**DEFAULTS,**(json.loads(CONFIG.read_text()) if CONFIG.exists() else {})}
 lock=threading.RLock();commands=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
-rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock()
+rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
 preparation={'active':False}
 
 def video_snapshot():
@@ -114,6 +117,9 @@ def read_room(d):
         result['treble']=int(soap(ip,'RenderingControl','GetTreble',InstanceID=0)['CurrentTreble'])
         result['loudness']=soap(ip,'RenderingControl','GetLoudness',InstanceID=0,Channel='Master')['CurrentLoudness']=='1'
         result['online']=True;result['calibrated']=False;result['trueplay']=False
+        if d.get('pair'):
+            left,right=(int(soap(ip,'RenderingControl','GetVolume',InstanceID=0,Channel=c)['CurrentVolume']) for c in ('LF','RF'))
+            result['side']='left' if left and not right else 'right' if right and not left else 'both'
         try:
             cal=soap(ip,'RenderingControl','GetRoomCalibrationStatus',InstanceID=0)
             result['calibrated']=cal.get('RoomCalibrationAvailable')=='1';result['trueplay']=cal.get('RoomCalibrationEnabled')=='1'
@@ -127,7 +133,7 @@ def poll():
         try:
             if not devices:refresh_devices(force=True)
             else:refresh_devices()
-            d=leader();ip=d['ip']
+            d=leader();ip=d['ip'];started=time.time()
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                 fs=[pool.submit(soap,ip,'AVTransport','GetTransportInfo',InstanceID=0),pool.submit(soap,ip,'AVTransport','GetPositionInfo',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupVolume',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupMute',InstanceID=0)]
                 room_states=list(pool.map(read_room,devices))
@@ -142,7 +148,13 @@ def poll():
                 except Exception:title='Choose something to play'
             selected=[r for r in room_states if r['id'] in config['selected']]
             group_members=[r for r in room_states if r['coordinator']==d['id']]
-            state={'connected':True,'error':None,'rooms':room_states,'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            if grouped_at>started:time.sleep(.3);continue  # rooms changed while reading; read again
+            if volume_set_at>started:
+                # A volume change landed while we were reading; keep it rather than snapping back.
+                newer={r['id']:r for r in state.get('rooms',[])}
+                room_states=[{**r,**{k:newer[r['id']][k] for k in ('volume','side') if k in newer.get(r['id'],{})}} for r in room_states]
+                vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
+            state={'connected':True,'error':None,'rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
         except Exception as e:
             state={**state,'connected':False,'rooms':[],'selected':[],'error':str(e),'updated':time.time()}
             if time.monotonic()-last_discovery>15:
@@ -150,24 +162,129 @@ def poll():
                 except Exception:pass
         time.sleep(2)
 
+def downloaded(files):
+    """New downloads join the library right away."""
+    global rows
+    folder=str(downloads.FOLDER)
+    if folder not in config['roots']:config['roots'].append(folder);save()
+    rows=library.scan(config['roots'])
+
+downloader=downloads.Downloader(done=downloaded)
+spectra=Spectrum()
+
+def by_id(identity):return next((d for d in devices if d['id']==identity),None)
+
+def settle(check,timeout=4):
+    # Speakers take a moment to agree on a new grouping.
+    end=time.monotonic()+timeout
+    while True:
+        try:
+            refresh_devices()
+            if check():return True
+        except Exception:pass
+        if time.monotonic()>=end:return False
+        time.sleep(.3)
+
+def transport(d):
+    try:return soap(d['ip'],'AVTransport','GetTransportInfo',InstanceID=0).get('CurrentTransportState','')
+    except Exception:return ''
+
+def hand_over(old,new):
+    """Move what is playing from one room to another without restarting it."""
+    if new['coordinator']!=old['id']:
+        soap(new['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI='x-rincon:'+old['id'],CurrentURIMetaData='')
+        settle(lambda:(by_id(new['id']) or {}).get('coordinator')==old['id'],3)
+    try:
+        soap(old['ip'],'AVTransport','DelegateGroupCoordinationTo',InstanceID=0,NewCoordinator=new['id'],RejoinGroup=0)
+    except Exception:
+        # Speakers that cannot hand over: start the same music at the same moment instead.
+        media=soap(old['ip'],'AVTransport','GetMediaInfo',InstanceID=0);pos=soap(old['ip'],'AVTransport','GetPositionInfo',InstanceID=0)
+        playing=transport(old) in ('PLAYING','TRANSITIONING')
+        soap(new['ip'],'AVTransport','BecomeCoordinatorOfStandaloneGroup',InstanceID=0)
+        soap(new['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=media['CurrentURI'],CurrentURIMetaData=media.get('CurrentURIMetaData',''))
+        if seconds(pos.get('RelTime')):soap(new['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=pos['RelTime'])
+        if playing:soap(new['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
+        try:soap(old['ip'],'AVTransport','Pause',InstanceID=0)
+        except Exception:pass
+
 def group(ids):
+    """Listen in exactly these rooms. The music follows you; rooms you leave go quiet."""
+    global state,grouped_at
+    try:refresh_devices()
+    except Exception:pass
     if not ids or not set(ids)<={d['id'] for d in devices}:raise ValueError('Choose available speakers.')
     selected=[d for d in devices if d['id'] in ids]
     old=leader()
-    coord=old if old['id'] in ids else selected[0]
-    if coord['coordinator']!=coord['id']:
-        soap(coord['ip'],'AVTransport','BecomeCoordinatorOfStandaloneGroup',InstanceID=0)
-    for d in selected:
-        if d['id']!=coord['id'] and d['coordinator']!=coord['id']:
+    if old['id'] in ids:coord=old
+    else:
+        # Prefer a room that is already playing along, so nothing audibly restarts.
+        coord=next((d for d in selected if d['coordinator']==old['id']),selected[0])
+        moving=transport(old) in ('PLAYING','TRANSITIONING')
+        if not moving and transport(coord) not in ('PLAYING','TRANSITIONING'):
+            try:moving=bool(soap(old['ip'],'AVTransport','GetMediaInfo',InstanceID=0).get('CurrentURI'))
+            except Exception:moving=False
+        if moving:hand_over(old,coord)
+        elif coord['coordinator']!=coord['id']:soap(coord['ip'],'AVTransport','BecomeCoordinatorOfStandaloneGroup',InstanceID=0)
+        settle(lambda:(by_id(coord['id']) or {}).get('coordinator')==coord['id'],4)
+    for d in list(devices):
+        if d['id'] in ids and d['id']!=coord['id'] and d['coordinator']!=coord['id']:
             soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI='x-rincon:'+coord['id'],CurrentURIMetaData='')
-    # Uncheck a room to remove it from this group, while leaving other groups alone.
-    for d in devices:
-        if d['id'] not in ids and d['coordinator']==coord['id']:
+    # Rooms you switched off leave this group; other groups are left alone.
+    for d in list(devices):
+        if d['id'] not in ids and d['id']!=coord['id'] and d['coordinator']==coord['id']:
             soap(d['ip'],'AVTransport','BecomeCoordinatorOfStandaloneGroup',InstanceID=0)
-    config['selected']=ids;config['leader']=coord['id'];remember_rooms();save();refresh_devices()
-    actual=[d for d in devices if d['id'] in ids]
-    if any(d['coordinator']!=coord['id'] for d in actual):raise RuntimeError('Grouping is still changing. Check speakers and retry.')
-    return {'message':f'{len(ids)} speakers grouped.'}
+    config['selected']=list(ids);config['leader']=coord['id'];remember_rooms();save()
+    done=lambda:all(d['coordinator']==coord['id'] for d in devices if d['id'] in ids) and not any(d['coordinator']==coord['id'] for d in devices if d['id'] not in ids)
+    if not settle(done,5):raise RuntimeError('Your speakers are still switching rooms. Give them a moment, then try again.')
+    names=[d['name'] for d in devices if d['id'] in ids]
+    fresh={d['id']:d['coordinator'] for d in devices}
+    state={**state,'leader':coord['id'],'selected':list(ids),'groupNames':names,'groupCount':len(names),'rooms':[{**r,'coordinator':fresh.get(r['id'],r.get('coordinator'))} for r in state.get('rooms',[])]};grouped_at=time.time()
+    return {'message':'Playing in '+(' + '.join(names) if len(names)<3 else str(len(names))+' rooms')+'.'}
+
+def set_side(identity,side):
+    """Choose one speaker of a stereo pair, or both. Each speaker keeps its own channel."""
+    global state,volume_set_at
+    room=by_id(identity)
+    if not room or not room.get('pair'):raise ValueError('This room has one speaker.')
+    if side not in ('both','left','right'):raise ValueError('Choose left, right, or both.')
+    soap(room['ip'],'RenderingControl','SetVolume',InstanceID=0,Channel='LF',DesiredVolume=100 if side in ('both','left') else 0)
+    soap(room['ip'],'RenderingControl','SetVolume',InstanceID=0,Channel='RF',DesiredVolume=100 if side in ('both','right') else 0)
+    state={**state,'rooms':[{**r,'side':side} if r['id']==identity else r for r in state.get('rooms',[])]};volume_set_at=time.time()
+    return {'ok':True}
+
+HOME=STORE/'home.json'
+def load_home():
+    """Your blueprint, checked. Without one, a starter layout built from your Sonos rooms.
+    Personal, so it lives beside settings, never in the app or the repository."""
+    try:raw=HOME.read_text()
+    except FileNotFoundError:return blueprint.automatic(devices)
+    except Exception as e:return {**blueprint.automatic(devices),'error':str(e)}
+    try:return blueprint.normalize(json.loads(raw))
+    except (ValueError,blueprint.BlueprintError) as e:return {**blueprint.automatic(devices),'error':'Your blueprint could not be used: '+str(e)}
+
+def save_blueprint(text):
+    if not isinstance(text,str) or len(text)>1_000_000:raise ValueError('Choose a blueprint file under 1 MB.')
+    try:data=json.loads(text)
+    except ValueError as e:raise ValueError('That file is not valid JSON: '+str(e)) from None
+    plan=blueprint.normalize(data)
+    tmp=HOME.with_suffix('.tmp');tmp.write_text(json.dumps(data,indent=1));tmp.replace(HOME)
+    config.pop('layout',None);save()
+    return plan
+
+def layout(rooms):
+    """Where each Sonos room sits in the blueprint, and which side of a stereo pair the
+    room's first listed speaker plays (the second plays the other side)."""
+    plan=load_home().get('rooms',[]);places=[p['id'] for p in plan];saved=config.get('layout',{});result={}
+    squash=lambda t:re.sub(r'[^a-z0-9]','',str(t).lower())
+    for r in rooms:
+        entry=dict(saved.get(r['id'],{}))
+        if 'window' in entry and 'first' not in entry:entry['first']=entry.pop('window')   # older settings
+        if entry.get('place') not in places:
+            name=squash(r['name'])
+            entry['place']=next((p['id'] for p in plan if name in (squash(p['id']),squash(p['name']))),None) or next((p['id'] for p in plan if squash(p['id']) in name or name in squash(p['id'])),None)
+        if entry.get('first') not in ('left','right'):entry['first']='left'
+        result[r['id']]=entry
+    return result
 
 def play_file(identity,target=None):
     global busy
@@ -197,7 +314,7 @@ def play_file(identity,target=None):
     finally:busy=''
 
 def action(a):
-    global rows,busy
+    global rows,busy,state,volume_set_at
     name=a['action']
     if name=='scan':
         busy='Finding your music…'
@@ -211,6 +328,24 @@ def action(a):
     if name=='reconnect':
         refresh_devices(force=True)
         return {'message':'Connected to '+leader()['name']+'.'}
+    if name=='download':
+        return downloader.start({k:a[k] for k in ('url','kind','fmt','quality','size','playlist') if k in a})
+    if name=='cancelDownload':return downloader.cancel()
+    if name=='side':return set_side(a['id'],a.get('side'))
+    if name=='place':
+        entry=config.setdefault('layout',{}).setdefault(a['id'],{})
+        if a.get('place') is not None:entry['place']=str(a['place'])
+        first=a.get('first',a.get('window'))
+        if first in ('left','right'):entry.pop('window',None);entry['first']=first
+        save();state={**state,'layout':layout(state.get('rooms',[]))}
+        return {'ok':True}
+    if name=='blueprint':
+        plan=save_blueprint(a.get('text'));state={**state,'layout':layout(state.get('rooms',[]))}
+        return {'message':f"Blueprint loaded: {len(plan['rooms'])} rooms, {len(plan['speakers'])} speakers."}
+    if name=='blueprintReset':
+        if HOME.exists():HOME.replace(HOME.with_suffix('.json.bak'))
+        config.pop('layout',None);save();state={**state,'layout':layout(state.get('rooms',[]))}
+        return {'message':'Using the starter layout. Your old blueprint was kept as home.json.bak.'}
     if name=='group':
         with discovery_lock:return group(a['ids'])
     if name=='playFile':return start_playback(a['id'],bool(a.get('video')))
@@ -241,9 +376,12 @@ def action(a):
             room=next((r for r in devices if r['id']==a['id']),None)
             if not room:raise ValueError('Speaker unavailable.')
             soap(room['ip'],'RenderingControl','SetVolume',InstanceID=0,Channel='Master',DesiredVolume=value)
+            # Reflect the change now instead of after the next poll, so the UI doesn't snap back.
+            state={**state,'rooms':[{**r,'volume':value} if r['id']==room['id'] else r for r in state.get('rooms',[])]};volume_set_at=time.time()
         else:
             soap(ip,'GroupRenderingControl','SnapshotGroupVolume',InstanceID=0)
             soap(ip,'GroupRenderingControl','SetGroupVolume',InstanceID=0,DesiredVolume=value)
+            state={**state,'volume':value};volume_set_at=time.time()
     elif name=='mute':soap(ip,'GroupRenderingControl','SetGroupMute',InstanceID=0,DesiredMute=int(bool(a['value'])))
     elif name=='seek':
         pos=soap(ip,'AVTransport','GetPositionInfo',InstanceID=0);duration=seconds(pos.get('TrackDuration'))
@@ -271,7 +409,7 @@ def action(a):
             soap(rip,'RenderingControl','SetRoomCalibrationStatus',InstanceID=0,RoomCalibrationEnabled=int(bool(value)))
         else:raise ValueError('Unknown sound control.')
     elif name=='preset':
-        presets={'balanced':(0,0,True),'warm':(2,-1,True),'voice':(-2,2,False)}
+        presets={'balanced':(0,0,True),'warm':(2,-1,True),'bass':(8,1,True),'voice':(-2,2,False)}
         if a['preset'] not in presets:raise ValueError('Unknown preset.')
         bass,treble,loud=presets[a['preset']];failures=[]
         for r in devices:
@@ -295,17 +433,29 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host') not in ('127.0.0.1:8776','localhost:8776'):return False
         origin=self.headers.get('Origin')
         if origin and origin not in ('http://127.0.0.1:8776','http://localhost:8776'):return False
-        return secrets.compare_digest(self.headers.get('X-Roomtone-Token',''),token)
+        return secrets.compare_digest(self.headers.get('X-Playroom-Token',''),token)
     def do_GET(self):
         path=urllib.parse.urlparse(self.path)
-        if path.path in ('/','/app.js','/style.css'):
+        if path.path in ('/','/app.js','/home.js','/style.css'):
             p=Path(__file__).parent/'web'/({'/':'index.html'}.get(path.path,path.path[1:]))
             if not p.exists():self.send_error(404);return
             raw=p.read_bytes();self.send_response(200);self.send_header('Content-Type',{'html':'text/html','js':'application/javascript','css':'text/css','jpg':'image/jpeg'}[p.suffix[1:]])
             self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'")
             self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
-        if not self.allowed():self.send_json({'error':'Open Roomtone to connect.'},403);return
-        if path.path=='/api/state':self.send_json({**state,'busy':busy,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots']})
+        if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
+        if path.path=='/api/home':self.send_json(load_home())
+        elif path.path=='/api/spectrum':
+            # The frequency map of what is playing now, for the player's visualizer.
+            route=config.get('route') or ''
+            try:audio=json.loads(library.REGISTRY.read_text()).get(route)
+            except Exception:audio=None
+            key=Path(route).stem
+            if not key or not audio:self.send_json({'message':'Nothing to show yet.'},404);return
+            meta,data=spectra.get(key,audio)
+            if meta is None:self.send_json({'message':data,'route':route},202);return
+            self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Cache-Control','no-store')
+            self.send_header('X-Spectrum',json.dumps({**meta,'route':route}));self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+        elif path.path=='/api/state':self.send_json({**state,'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots']})
         elif path.path=='/api/video':
             try:
                 snapshot=video_snapshot()

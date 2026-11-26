@@ -1,19 +1,89 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Roomtone</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><div class="wordmark">roomtone</div><button id="connection" class="connection" title="Find speakers on this Wi-Fi"><i></i><span>Connecting</span></button></header>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Play Room</title><link rel="stylesheet" href="/style.css"></head><body>
+<header>
+  <div class="wordmark">play room <canvas id="mark" class="mark" width="40" height="14" aria-hidden="true"></canvas></div>
+  <div class="header-tools"><button id="pin" class="quiet-button" title="Keep this window above other apps">pin</button><button id="connection" class="connection" title="Find speakers on this Wi-Fi"><span>Connecting</span></button></div>
+</header>
+<nav class="tabs" aria-label="App sections">
+  <button class="active" data-tab="playing">Listen</button><button data-tab="music">Music</button><button data-tab="speakers">Rooms</button><button data-tab="sound">Sound</button><button data-tab="visual">Visual</button>
+</nav>
 <section id="connectionHelp" class="connection-help" aria-live="polite"><div><strong id="connectionTitle">Finding your speakers</strong><p id="connectionCopy">Join the same Wi-Fi as your Sonos. We’ll connect automatically.</p></div><button id="findSpeakers" class="primary">Find speakers</button></section>
-<section class="volume-panel" aria-label="Volume"><button id="chooseRooms" class="destination" aria-label="Choose rooms"><span class="speaker-mark" aria-hidden="true">▥</span><span><strong id="roomName">Your speakers</strong><small id="groupLabel">Looking nearby</small></span><span class="chevron">⌄</span></button><div class="volume-heading"><span class="eyebrow">VOLUME</span><output id="volumeValue">—<small>%</small></output></div><div class="volume-line"><button id="mute" class="icon" aria-label="Mute group"></button><input id="volume" aria-label="Group volume" type="range" min="0" max="100" value="0"><button id="volumePlus" class="icon" aria-label="Increase volume">+</button></div></section>
-<nav aria-label="App sections"><button class="active" data-tab="playing">Listen</button><button data-tab="music">Your music</button><button data-tab="speakers" class="rooms-tab">Rooms</button></nav>
 <main>
 <section id="preparation" class="preparation" hidden aria-live="polite"><strong id="preparationTitle"></strong><progress id="preparationProgress" max="100" value="0"></progress><p id="preparationCopy"></p></section>
-<section id="playing" class="tab active"><div class="now-playing"><div id="art" class="art generic" aria-hidden="true"></div><div class="track-heading"><span id="playState" class="eyebrow">READY WHEN YOU ARE</span><h1 id="title">A little music?</h1></div></div>
-<div class="timeline"><input id="seek" type="range" aria-label="Playback position" min="0" max="100" value="0"><div class="time-labels"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
-<div class="transport"><button id="previous" class="icon" aria-label="Previous track" title="Previous file in library"></button><button id="back" class="skip" aria-label="Back 15 seconds">−15<span>sec</span></button><button id="play" class="play" aria-label="Play"></button><button id="forward" class="skip" aria-label="Forward 15 seconds">+15<span>sec</span></button><button id="next" class="icon" aria-label="Next track" title="Next file in library"></button></div>
-<button id="openVideo" class="wide secondary" hidden>Show video · ⇧⌘V</button>
-<details id="videoControls" class="more" hidden><summary>Video timing</summary><p id="videoStatus" class="footnote"></p><div class="video-timing"><label for="videoOffset">Video timing</label><input id="videoOffset" type="number" min="-5" max="5" step="0.1" value="0" aria-label="Video timing offset in seconds"><span>sec</span></div><p class="footnote">Hide with Esc. Show again with ⇧⌘V. Sound stays on Sonos. Positive timing moves the picture ahead.</p></details>
-<button id="browseMusic" class="wide secondary">Choose music</button>
-<details class="more"><summary>Moments &amp; exact time</summary><div class="jump"><label for="jump">Jump to</label><input id="jump" placeholder="24:30" aria-label="Jump to minutes and seconds"><button id="jumpGo">Go</button><button id="bookmark" title="Save the current moment">+ Save moment</button></div><div id="bookmarks" class="bookmarks"></div></details>
-<details class="more sound"><summary>Adjust the sound</summary><div class="presets"><button data-preset="balanced">Balanced</button><button data-preset="warm">Warm</button><button data-preset="voice">Voice</button></div><p class="footnote">Applies to your chosen rooms.</p><button id="soundRooms" class="text-button">Individual sound &amp; room tuning →</button></details></section>
-<section id="music" class="tab"><div class="section-heading"><h2>Your collection</h2><button id="rescan" class="text-button">Refresh</button></div><form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search artists or music names" aria-label="Search local music"><button type="submit" aria-label="Search music names" title="Search · Enter">↵</button></div></form><div class="search-caption"><span id="searchInfo">Music on this Mac</span></div><div id="library" class="library"></div><button id="addFolder" class="wide secondary">+ Add a music folder</button><p class="footnote">Search stays on your Mac. Try artists, festivals, or years. Small spelling mistakes are OK.</p></section>
-<section id="speakers" class="tab"><div class="section-heading"><h2>Where to listen</h2><button id="closeRooms" class="text-button">Done</button></div><p class="subtle">Tap the rooms you want. We remember your choice here.</p><div id="rooms"></div><button id="group" class="wide primary">Use these rooms</button><button id="reconnect" class="wide secondary">Find speakers again</button><details class="more"><summary>Room tuning</summary><p id="trueplayInfo" class="subtle">Choose a room to see its tuning.</p><button id="trueplayHelp" class="text-button">Tune with the Sonos phone app ↗</button></details></section>
-</main><div id="notice" class="notice" role="status" aria-live="polite"></div><footer><span id="statusLine">Finding speakers…</span><button id="hideVideo" class="video-footer">Hide video</button><button id="pin" title="Keep this window above other apps">Keep on top</button></footer><script src="/app.js"></script></body></html>
+
+<!-- Listen -->
+<section id="playing" class="tab active">
+  <div class="track-heading"><span id="playState" class="eyebrow">READY WHEN YOU ARE</span><h1 id="title">A little music?</h1><p id="whereLine" class="subtle"></p></div>
+  <div class="viz-box"><canvas id="viz" class="viz" aria-hidden="true"></canvas><div id="vizMessage" class="viz-message"></div><div class="legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div></div>
+  <div class="timeline"><input id="seek" type="range" aria-label="Playback position" min="0" max="100" value="0"><div class="time-labels"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
+  <div class="transport"><button id="previous" class="icon" aria-label="Previous track" title="Previous file in library"></button><button id="back" class="skip" aria-label="Back 15 seconds">−15<span>sec</span></button><button id="play" class="play" aria-label="Play"></button><button id="forward" class="skip" aria-label="Forward 15 seconds">+15<span>sec</span></button><button id="next" class="icon" aria-label="Next track" title="Next file in library"></button></div>
+  <button id="openVideo" class="wide secondary" hidden>Show video · ⇧⌘V</button>
+  <details id="videoControls" class="more" hidden><summary>Video timing</summary><p id="videoStatus" class="footnote"></p><div class="video-timing"><label for="videoOffset">Video timing</label><input id="videoOffset" type="number" min="-5" max="5" step="0.1" value="0" aria-label="Video timing offset in seconds"><span>sec</span></div><p class="footnote">Hide with Esc. Show again with ⇧⌘V. Sound stays on Sonos. Positive timing moves the picture ahead.</p></details>
+  <details class="more"><summary>Moments &amp; exact time</summary><div class="jump"><label for="jump">Jump to</label><input id="jump" placeholder="24:30" aria-label="Jump to minutes and seconds"><button id="jumpGo">Go</button><button id="bookmark" title="Save the current moment">+ Save moment</button></div><div id="bookmarks" class="bookmarks"></div></details>
+</section>
+
+<!-- Music -->
+<section id="music" class="tab">
+  <div class="section-heading"><h2>Your music</h2><button id="rescan" class="text-button">Refresh</button></div>
+  <form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search artists, sets, years" aria-label="Search local music"><button type="submit" aria-label="Search music names" title="Search · Enter">↵</button></div></form>
+  <div class="search-caption"><span id="searchInfo">Music on this Mac</span></div>
+  <div id="library" class="library"></div>
+  <button id="addFolder" class="wide secondary">+ Add a music folder</button>
+  <details id="linkBox" class="more link-box"><summary>Save music from a link</summary>
+  <form id="linkForm"><input id="link" type="url" placeholder="Paste a YouTube or SoundCloud link" aria-label="Link to save" required autocomplete="off" spellcheck="false">
+  <div class="choice-row"><span>Save</span><div class="segmented" id="kind" role="group" aria-label="Save as"><button type="button" data-value="audio" aria-pressed="true">Music</button><button type="button" data-value="video" aria-pressed="false">Music + video</button></div></div>
+  <div class="choice-row" id="formatRow"><label for="fmt">Format</label><select id="fmt"><option value="m4a">M4A · plays everywhere</option><option value="mp3">MP3 · most compatible</option><option value="opus">Opus · smallest</option><option value="flac">FLAC · lossless copy</option><option value="wav">WAV · uncompressed</option></select></div>
+  <div class="choice-row"><span>Quality</span><div class="segmented" id="quality" role="group" aria-label="Quality"><button type="button" data-value="low" aria-pressed="false">Low</button><button type="button" data-value="medium" aria-pressed="false">Medium</button><button type="button" data-value="best" aria-pressed="true">Best</button></div></div>
+  <div class="choice-row"><label for="sizeLimit">Skip if bigger than</label><select id="sizeLimit"><option value="none">No limit</option><option value="50">50 MB</option><option value="200">200 MB</option><option value="1000">1 GB</option></select></div>
+  <label class="check">Save the whole playlist<input id="playlist" type="checkbox"></label>
+  <p id="linkHint" class="footnote"></p>
+  <button id="linkGo" class="wide primary" type="submit">Save to my music</button></form>
+  <section id="downloadStatus" class="preparation" hidden aria-live="polite"><strong id="downloadTitle"></strong><progress id="downloadProgress" max="100" value="0"></progress><p id="downloadCopy"></p><button id="downloadCancel" class="text-button" type="button">Cancel</button></section>
+  <p class="footnote">Saved to Music › Play Room Downloads. Only save what you have the right to keep.</p></details>
+  <p class="footnote">Search stays on your Mac. Small spelling mistakes are OK.</p>
+</section>
+
+<!-- Rooms -->
+<section id="speakers" class="tab">
+  <div class="section-heading"><h2>Where it plays</h2></div>
+  <p id="groupLabel" class="subtle">Tap a room to play there. The music moves with you.</p>
+  <div id="homeView" class="home" hidden><svg id="home" role="img" aria-label="Your rooms. Click a room or a speaker to play there."></svg></div>
+  <div id="chips" class="chips" role="group" aria-label="Rooms"></div>
+  <details class="more"><summary>Set up rooms</summary>
+    <p id="blueprintInfo" class="subtle"></p>
+    <div class="blueprint-actions"><button id="blueprintImport" class="secondary">Import blueprint…</button><button id="blueprintExport" class="secondary">Export as template</button><button id="blueprintReset" class="text-button" hidden>Use starter layout</button><input id="blueprintFile" type="file" accept=".json,application/json" hidden></div>
+    <p class="footnote">A blueprint is a small JSON file of your rooms and speakers, in feet. Export this one, edit it, and import it back. The format is in the wiki: docs/wiki/Blueprints.md.</p>
+    <div id="placement"></div><button id="reconnect" class="wide secondary">Find speakers again</button></details>
+</section>
+
+<!-- Sound -->
+<section id="sound" class="tab">
+  <div class="section-heading"><h2>Sound</h2><span id="soundWhere" class="subtle"></span></div>
+  <div class="profile-block"><span class="eyebrow">PROFILE</span>
+    <div class="profiles" role="group" aria-label="Sound profile">
+      <button data-preset="balanced"><strong>Flat</strong><small>As recorded</small></button>
+      <button data-preset="warm"><strong>Warm</strong><small>Softer highs</small></button>
+      <button data-preset="bass"><strong>Bass</strong><small>Deep low end</small></button>
+      <button data-preset="voice"><strong>Voice</strong><small>Clear vocals</small></button>
+    </div>
+    <p class="footnote">Applies to every room that is playing. Fine-tune each room below.</p>
+  </div>
+  <div id="rooms"></div>
+  <details class="more"><summary>Room tuning (Trueplay)</summary><p id="trueplayInfo" class="subtle">Choose a room to see its tuning.</p><button id="trueplayHelp" class="text-button">Tune with the Sonos phone app ↗</button></details>
+</section>
+
+<!-- Visual -->
+<section id="visual" class="tab">
+  <div id="wavesView" class="home waves" hidden><canvas id="wavesCanvas" aria-hidden="true"></canvas><svg id="waves" role="img" aria-label="Sound moving through your rooms"></svg></div>
+  <div class="legend wide-legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div>
+</section>
+</main>
+
+<div id="notice" class="notice" role="status" aria-live="polite"></div>
+<footer class="player-bar">
+  <button id="miniPlay" class="mini-play" aria-label="Play"></button>
+  <div class="now"><strong id="miniTitle">Nothing playing</strong><small id="roomName">Your speakers</small></div>
+  <div class="volume-line"><button id="mute" class="icon" aria-label="Mute"></button><input id="volume" aria-label="Volume" type="range" min="0" max="100" value="0"><output id="volumeValue">—</output></div>
+  <span id="statusLine" class="sr-only">Finding speakers…</span>
+</footer>
+<script src="/home.js"></script><script src="/app.js"></script></body></html>
