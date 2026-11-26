@@ -143,7 +143,7 @@ class VideoTests(unittest.TestCase):
     def test_light_copy_uses_hardware_encoder_without_audio(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);controller=video.NativeVideo()
-            with patch.object(video.subprocess,'run') as convert:controller.remux(root/'in.mp4',root/'out.mp4','k',light=True)
+            with patch.object(controller,'run') as convert:controller.remux(root/'in.mp4',root/'out.mp4','k',light=True)
             command=convert.call_args.args[0]
             self.assertIn('h264_videotoolbox',command);self.assertIn('-an',command);self.assertNotIn('copy',command)
     def test_unknown_probe_plays_original(self):
@@ -357,3 +357,27 @@ class MigrationTests(unittest.TestCase):
             registry=json.loads((new/'media.json').read_text())
             self.assertEqual(registry['/a.m4a'],str(new/'audio/a.m4a'));self.assertEqual(registry['/b.m4a'],'/elsewhere/b.m4a')
             self.assertFalse(media.migrate(old,new))   # only once
+
+class VideoProgressTests(unittest.TestCase):
+    def test_progress_is_reported_while_copying(self):
+        controller=video.NativeVideo();seen=[]
+        class Fake:
+            returncode=0
+            def __init__(self,*a,**k):self.stdout=iter(['out_time_us=0\n','out_time_us=30000000\n','out_time_us=75000000\n','progress=end\n'])
+            def wait(self):return 0
+            def poll(self):return 0
+        original=controller.progress.__setitem__
+        with patch.object(video.subprocess,'check_output',return_value=b'100.0'),patch.object(video.subprocess,'Popen',Fake),patch.object(controller,'progress',{}) as progress:
+            controller.run(['ffmpeg','-i','in','out.mp4'],Path('in.mp4'),'k',60)
+            self.assertEqual(progress['k'][0],75)
+    def test_copy_survives_a_metadata_only_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'Set.mp4';source.write_bytes(b'x'*10)
+            controller=video.NativeVideo();row={'id':'s','videoPath':str(source)}
+            with patch.object(video,'STORE',root),patch.object(video,'probe',return_value=('av1',2160)),patch.object(video.threading,'Thread'):
+                import hashlib
+                legacy=hashlib.sha256((str(source)+str(source.stat().st_mtime_ns)).encode()).hexdigest()[:24]
+                (root/'video').mkdir();(root/'video'/f'{legacy}-light.mp4').write_bytes(b'copy')
+                first=controller.source(row)['path'];self.assertIsNotNone(first)   # older naming is adopted
+                os.utime(source,(1,1))                                               # only the date changes
+                self.assertEqual(controller.source(row)['path'],first)
