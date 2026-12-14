@@ -2,7 +2,7 @@
 
 **macOS asks for Local Network access every time.** The app is ad-hoc signed, so each build looks new to macOS. Run `./scripts/make-signing-cert.sh && ./install.sh` once; after you allow it one more time, it is remembered.
 
-**No speakers found.** Be on the same Wi-Fi as the speakers (not a guest network), and check System Settings › Privacy & Security › Local Network has Play Room switched on. A speaker blinking orange is offline: unplug it for 30 seconds or check the Sonos app.
+**It says This Mac, not my Sonos.** No Sonos answered, so Play Room plays through the Mac's own sound output. Be on the same Wi-Fi as the speakers (not a guest network), and check System Settings › Privacy & Security › Local Network has Play Room switched on. A speaker blinking orange is offline: unplug it for 30 seconds or check the Sonos app. Play Room looks again every few seconds while the Mac is not playing; **Find speakers again** looks now.
 
 **A room is missing.** Play Room shows one Sonos household. If a speaker was set up in a different household, add it to the same system in the Sonos app.
 
