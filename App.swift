@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var connecting = false
     let video = NativeVideo()
     var readingVideo = false
+    let audio = LocalAudio()
+    var readingAudio = false
     var layout: ControllerLayout!
     var controllerFrame: NSRect?
     var videoFrame: NSRect?
@@ -80,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         loadWhenReady(attempt: 0)
         Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.updateActivity() }
         Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in self?.updateVideo() }
+        Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateAudio() }
     }
     func makeMenu() {
         let main = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
@@ -113,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let handle = try? FileHandle(forWritingTo: log) { handle.seekToEndOfFile(); p.standardOutput = handle; p.standardError = handle }
         try? p.run(); controlProcess = p
     }
-    func applicationWillTerminate(_ notification: Notification) { video.player.pause(); controlProcess?.terminate() }
+    func applicationWillTerminate(_ notification: Notification) { video.player.pause(); audio.player.pause(); controlProcess?.terminate() }
     func setVideoLayout(_ visible:Bool) {
         guard layout != nil,layout.videoShown != visible else { return }
         if !window.styleMask.contains(.fullScreen) {
@@ -148,6 +151,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
         }
     }
+    func updateAudio() {
+        // With no Sonos nearby this Mac is the speaker: report where the player is, hear what to do.
+        guard !readingAudio else { return }
+        readingAudio=true
+        api("/api/action",data:audio.status) { [weak self] want in
+            DispatchQueue.main.async {
+                guard let self=self else { return };self.readingAudio=false
+                if let want=want { self.audio.apply(want) }
+            }
+        }
+    }
     func loadWhenReady(attempt: Int) {
         if attempt == 0 { if connecting { return }; connecting = true }
         guard attempt < 30 else { connecting = false; web.loadHTMLString("<body style='background:#191b1a;color:#efede4;font:16px -apple-system;padding:35px'>Play Room could not start.<br><br>Quit and reopen the app to try again.</body>", baseURL: nil); return }
@@ -178,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func updateActivity() {
         api("/api/state") { [weak self] state in DispatchQueue.main.async {
             guard let self = self else { return }; if state == nil { self.startControl(); self.loadWhenReady(attempt: 0) }; let playing = state?["playing"] as? Bool == true && state?["connected"] as? Bool == true
-            if playing && self.activity == nil { self.activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Streaming local music to Sonos") }
+            if playing && self.activity == nil { self.activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Playing local music") }
             if !playing, let activity = self.activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         } }
     }

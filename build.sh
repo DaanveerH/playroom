@@ -6,8 +6,8 @@ builddir=$(mktemp -d)
 trap 'rm -rf "$builddir"' EXIT
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/service/web"
 cp "$root/App.swift" "$builddir/main.swift"
-/usr/bin/swiftc -target "$(uname -m)-apple-macos13.0" -O "$builddir/main.swift" "$root/NativeVideo.swift" -o "$app/Contents/MacOS/PlayRoom" -framework Cocoa -framework WebKit -framework AVFoundation
-for file in server sonos library media video downloads spectrum blueprint; do
+/usr/bin/swiftc -target "$(uname -m)-apple-macos13.0" -O "$builddir/main.swift" "$root/NativeVideo.swift" "$root/LocalAudio.swift" -o "$app/Contents/MacOS/PlayRoom" -framework Cocoa -framework WebKit -framework AVFoundation
+for file in server sonos local library media video downloads spectrum blueprint; do
   cp "$root/$file.py" "$app/Contents/Resources/service/"
 done
 cp "$root/web/"* "$app/Contents/Resources/service/web/"

@@ -9,6 +9,7 @@ Click a room to play there, tune each speaker, and watch the music move through 
 - **Sound that makes sense.** One profile for everything playing (Flat, Warm, Bass, Voice), then volume, bass and treble per room.
 - **A visualizer that is your room.** Sound spreads out from each speaker as small ASCII characters: kicks roll out as rings, highs sparkle near the speaker.
 - **Your own music.** Local files and sets, typo-tolerant search, silent synced video, and saving from a link with yt-dlp.
+- **No Sonos nearby?** It plays on this Mac instead, through whatever macOS is using (AirPods, headphones, the built-in speakers), and goes back to Sonos when it finds your speakers.
 - **Small and local.** Native macOS window, plain HTML/CSS/JS, Python standard library. No Electron, account, or cloud.
 
 Play Room is an independent project for Sonos speakers. It is not made by or affiliated with Sonos.
@@ -115,6 +116,7 @@ Read [the wiki](docs/wiki/Home.md) next: how the pieces fit, the local API, the 
 ## Good to know
 
 - An audio helper keeps music playing after you quit the app. It serves prepared audio on port 8775 to your network, so use a trusted network.
+- Away from your Sonos the room is called **This Mac**: play, seek, volume, bookmarks and the visualizer work the same; bass, treble and profiles are Sonos only. The sound stops when you quit the app, and Play Room looks for Sonos again whenever the Mac is not playing.
 - Settings, caches and your blueprint live in `~/Library/Application Support/Play Room`.
 - Stop the helper: `launchctl bootout gui/$(id -u)/io.github.daanveerh.playroom.media`. Keep it from starting at login: remove `~/Library/LaunchAgents/io.github.daanveerh.playroom.media.plist`.
 - The first play of a long set takes a moment to prepare; 4K or AV1 video gets a one-time smooth 1080p copy.

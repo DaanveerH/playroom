@@ -1,14 +1,16 @@
-"""Local, loopback-only Sonos control. Audio is served separately by media.py."""
+"""Local, loopback-only Sonos control. Audio is served separately by media.py.
+With no Sonos on the network, this Mac is the speaker (local.py)."""
 import os,re,json,time,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,logging,signal,sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
-from sonos import soap,discover,topology,seconds,timestamp
+from sonos import soap as sonos_soap,discover,topology,seconds,timestamp
 from media import STORE
 import library
 from video import NativeVideo
 import downloads
 import blueprint
+import local
 from spectrum import Spectrum
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
@@ -17,6 +19,13 @@ config={**DEFAULTS,**(json.loads(CONFIG.read_text()) if CONFIG.exists() else {})
 lock=threading.RLock();commands=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
 rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
 preparation={'active':False}
+mac=local.Mac()
+
+def soap(ip,service,action,**args):
+    # One call shape for every speaker; this Mac answers for itself.
+    return mac.soap(action,**args) if ip==local.DEVICE['ip'] else sonos_soap(ip,service,action,**args)
+
+def on_mac():return any(d.get('local') for d in devices)
 
 def video_snapshot():
     d=leader();sampled=time.time()
@@ -97,10 +106,11 @@ def refresh_devices(force=False):
             if not found and time.monotonic()-last_discovery>8:
                 last_discovery=time.monotonic();found=probe(discover())
         if not found:
-            devices=[]
-            raise RuntimeError('No speakers found. Join the same Wi-Fi as your Sonos, then try again.')
+            # No Sonos here: this Mac plays. Sonos addresses are kept for the way home.
+            found=[dict(local.DEVICE)]
         use_household(found)
-        devices=found;config['known']=[d['ip'] for d in found]
+        devices=found
+        if not on_mac():config['known']=[d['ip'] for d in found]
         remember_rooms();save()
 
 def leader():
@@ -132,7 +142,10 @@ def poll():
     while True:
         try:
             if not devices:refresh_devices(force=True)
-            else:refresh_devices()
+            elif not on_mac():refresh_devices()
+            elif not mac.playing and time.monotonic()-last_discovery>8:
+                # On this Mac: look for Sonos now and then, off to the side, never while it plays.
+                last_discovery=time.monotonic();threading.Thread(target=refresh_devices,kwargs={'force':True},daemon=True).start()
             d=leader();ip=d['ip'];started=time.time()
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                 fs=[pool.submit(soap,ip,'AVTransport','GetTransportInfo',InstanceID=0),pool.submit(soap,ip,'AVTransport','GetPositionInfo',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupVolume',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupMute',InstanceID=0)]
@@ -297,9 +310,11 @@ def play_file(identity,target=None):
             preparation={**preparation,'progress':value}
         route=library.prepare(row,progress);d=leader()
         if target and (d['id'],d['ip'])!=(target['id'],target['ip']):raise ValueError('Your speakers changed during preparation. Choose the music again.')
-        s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-        s.connect((d['ip'],1400));local=s.getsockname()[0];s.close()
-        uri=f'http://{local}:8775{route}'
+        if d.get('local'):host='127.0.0.1'
+        else:
+            s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+            s.connect((d['ip'],1400));host=s.getsockname()[0];s.close()
+        uri=f'http://{host}:8775{route}'
         metadata='<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="true"><dc:title>'+escape(row['title'])+'</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mp4:*">'+escape(uri)+'</res></item></DIDL-Lite>'
         soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=uri,CurrentURIMetaData=metadata)
         soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
@@ -309,7 +324,7 @@ def play_file(identity,target=None):
             pos=soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)
             if info.get('CurrentTransportState')=='PLAYING' and seconds(pos.get('RelTime'))>0:break
             time.sleep(.5)
-        else:raise RuntimeError('Audio is ready, but Sonos did not start. Check the speakers, then try Play again.')
+        else:raise RuntimeError('Audio is ready, but this Mac did not start it. Reopen Play Room, then try Play again.' if d.get('local') else 'Audio is ready, but Sonos did not start. Check the speakers, then try Play again.')
         return {'message':'Playing '+row['title']}
     finally:busy=''
 
@@ -357,6 +372,7 @@ def action(a):
     if name=='nativeVideoStatus':
         video.status={k:v for k,v in a.items() if k in ('active','visible','ready','id','message','muted','volume','position','rate','loads','sampled','enabledAudioTracks','showMilliseconds','frameMilliseconds')}
         return {'ok':True}
+    if name=='localAudio':return mac.tick(a,on_mac())
     if name=='videoOffset':
         config['videoOffset']=max(-5,min(5,float(a['value'])));save()
         return {'ok':True}
@@ -477,12 +493,12 @@ class Handler(BaseHTTPRequestHandler):
             a=json.loads(self.rfile.read(n))
             started=time.monotonic()
             operation=str(a.get('action','unknown'))
-            if operation!='nativeVideoStatus':logging.info('request-start operation=%s',operation)
+            if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-start operation=%s',operation)
             if self.path=='/api/action':
                 with commands:result=action(a)
             else:self.send_error(404);return
             self.send_json(result)
-            if operation!='nativeVideoStatus':logging.info('request-done operation=%s seconds=%.3f engine=%s',operation,time.monotonic()-started,result.get('engine','local'))
+            if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-done operation=%s seconds=%.3f engine=%s',operation,time.monotonic()-started,result.get('engine','local'))
         except (BrokenPipeError,ConnectionResetError):logging.warning('request-disconnected')
         except Exception as e:
             logging.warning('request-error type=%s',type(e).__name__)

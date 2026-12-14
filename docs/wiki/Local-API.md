@@ -33,3 +33,4 @@ The interface talks to `server.py` on `http://127.0.0.1:8776`. Every request exc
 | `place` | `id`, `place` and/or `first` | Match a Sonos room to a blueprint room; which side the first paired speaker plays |
 | `bookmark`, `removeBookmark` | `time` | Saved moments |
 | `reconnect` | | Look for speakers again |
+| `localAudio` | `load`, `seek`, `position`, `duration`, `playing`, `ended` | From the app's own player when this Mac is the speaker: reports where it is, returns what it should be doing |

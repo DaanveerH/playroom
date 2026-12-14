@@ -208,10 +208,18 @@ class ReconnectionTests(unittest.TestCase):
             discover.assert_called_once()
             self.assertEqual(self.s.leader()['name'],'Bedroom')
             self.assertEqual(self.config['known'],['198.51.100.156'])
-    def test_no_speakers_clears_stale_devices(self):
-        with patch.object(self.s,'config',self.config),patch.object(self.s,'devices',self.office),patch.object(self.s,'discover',return_value=[]),patch.object(self.s,'topology',side_effect=TimeoutError()):
-            with self.assertRaisesRegex(RuntimeError,'same Wi-Fi'):self.s.refresh_devices(force=True)
-            self.assertEqual(self.s.devices,[])
+    def test_no_speakers_clears_stale_devices_and_this_mac_plays(self):
+        with patch.object(self.s,'config',self.config),patch.object(self.s,'devices',self.office),patch.object(self.s,'save'),patch.object(self.s,'discover',return_value=[]),patch.object(self.s,'topology',side_effect=TimeoutError()):
+            self.s.refresh_devices(force=True)
+            self.assertEqual([d['name'] for d in self.s.devices],['This Mac']);self.assertTrue(self.s.leader()['local'])
+            self.assertEqual(self.config['known'],['192.0.2.52'])   # Sonos addresses are kept for the way back
+            self.assertEqual(self.config['places']['office']['selected'],['office'])
+    def test_sonos_replaces_this_mac_when_it_is_found(self):
+        import local
+        with patch.object(self.s,'config',self.config),patch.object(self.s,'devices',[dict(local.DEVICE)]),patch.object(self.s,'save'),patch.object(self.s,'discover',return_value=['198.51.100.156']),patch.object(self.s,'topology',return_value=self.home):
+            self.s.refresh_devices(force=True)
+            self.assertEqual(self.s.leader()['name'],'Bedroom');self.assertFalse(self.s.on_mac())
+            self.assertFalse(self.s.mac.tick({},self.s.on_mac())['active'])
     def test_missing_optional_tuning_does_not_hide_online_room(self):
         def soap(ip,service,action,**kw):
             if action=='GetRoomCalibrationStatus':raise RuntimeError('unsupported')
@@ -219,6 +227,84 @@ class ReconnectionTests(unittest.TestCase):
         with patch.object(self.s,'soap',side_effect=soap):
             room=self.s.read_room(self.home[0])
             self.assertTrue(room['online']);self.assertFalse(room['calibrated'])
+
+class ThisMacTests(unittest.TestCase):
+    """With no Sonos, this Mac is the speaker. The app's player is pretend here; nothing plays."""
+    def setUp(self):
+        import server,local
+        self.s=server;self.local=local;self.mac=local.Mac()
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        registry=Path(self.tmp.name)/'media.json';registry.write_text(json.dumps({'/set.m4a':'/prepared/set.m4a'}))
+        patcher=patch.object(local,'REGISTRY',registry);patcher.start();self.addCleanup(patcher.stop)
+    def start(self,mac):
+        mac.soap('SetAVTransportURI',InstanceID=0,CurrentURI='http://127.0.0.1:8775/set.m4a',CurrentURIMetaData='');mac.soap('Play',InstanceID=0,Speed=1)
+        return mac.tick({},True)
+    def hear(self,mac,want,**report):return mac.tick({'load':want['load'],'seek':want['seek'],'duration':3600,'playing':want['playing'],**report},True)
+    def test_only_prepared_registered_audio_plays(self):
+        with self.assertRaisesRegex(ValueError,'not prepared'):self.mac.soap('SetAVTransportURI',CurrentURI='http://127.0.0.1:8775/../../etc/passwd')
+        with self.assertRaisesRegex(ValueError,'Choose something'):self.mac.soap('Play')
+        want=self.start(self.mac)
+        self.assertEqual((want['active'],want['path'],want['playing'],want['target']),(True,'/prepared/set.m4a',True,0))
+    def test_playback_state_comes_from_the_apps_player(self):
+        want=self.start(self.mac)
+        self.assertEqual(self.mac.soap('GetTransportInfo')['CurrentTransportState'],'PAUSED_PLAYBACK')   # asked, not yet heard
+        self.hear(self.mac,want,position=75.4)
+        self.assertEqual(self.mac.soap('GetTransportInfo')['CurrentTransportState'],'PLAYING')
+        pos=self.mac.soap('GetPositionInfo')
+        self.assertEqual((pos['RelTime'],pos['TrackDuration'],pos['TrackURI']),('00:01:15','01:00:00','http://127.0.0.1:8775/set.m4a'))
+        self.mac.soap('Pause');self.assertFalse(self.mac.tick({},True)['playing'])
+    def test_a_silent_player_is_not_reported_as_playing(self):
+        want=self.start(self.mac);self.hear(self.mac,want,position=10)
+        self.mac.heard['sampled']-=self.local.FRESH+1   # the app stopped reporting
+        self.assertEqual(self.mac.soap('GetTransportInfo')['CurrentTransportState'],'PAUSED_PLAYBACK')
+        self.assertEqual(self.mac.soap('GetPositionInfo')['RelTime'],'00:00:10')
+    def test_seek_wins_over_reports_from_before_the_jump(self):
+        want=self.start(self.mac);self.hear(self.mac,want,position=12)
+        self.mac.soap('Seek',Unit='REL_TIME',Target='00:40:00')
+        after=self.hear(self.mac,want,position=13)   # still the old seek count
+        self.assertEqual((after['seek'],after['target']),(want['seek']+1,2400))
+        self.assertEqual(self.mac.soap('GetPositionInfo')['RelTime'][:5],'00:40')
+        self.hear(self.mac,after,position=2401)
+        self.assertEqual(self.mac.soap('GetPositionInfo')['RelTime'],'00:40:01')
+    def test_a_finished_track_rests_at_the_start(self):
+        want=self.start(self.mac)
+        after=self.hear(self.mac,want,position=3600,playing=False,ended=True)
+        self.assertEqual((after['playing'],after['target'],after['seek']),(False,0,want['seek']+1))
+        self.assertEqual(self.mac.soap('GetTransportInfo')['CurrentTransportState'],'PAUSED_PLAYBACK')
+        self.assertEqual(self.mac.soap('GetPositionInfo')['RelTime'],'00:00:00')
+    def test_a_new_track_ignores_the_last_tracks_reports(self):
+        first=self.start(self.mac);self.hear(self.mac,first,position=500)
+        second=self.start(self.mac);self.assertNotEqual(first['load'],second['load'])
+        self.hear(self.mac,first,position=501)
+        self.assertEqual(self.mac.soap('GetPositionInfo')['RelTime'],'00:00:00')
+    def test_volume_and_mute_stay_on_this_mac(self):
+        self.mac.soap('SetGroupVolume',InstanceID=0,DesiredVolume=140);self.mac.soap('SetGroupMute',InstanceID=0,DesiredMute=1)
+        want=self.mac.tick({},True);self.assertEqual((want['volume'],want['muted']),(100,True))
+        self.assertEqual(self.mac.soap('GetGroupMute')['CurrentMute'],'1')
+        with self.assertRaisesRegex(ValueError,'for Sonos'):self.mac.soap('SetBass',DesiredBass=4)
+    def test_leaving_this_mac_stops_its_sound(self):
+        want=self.start(self.mac)
+        gone=self.hear(self.mac,want,position=5)
+        gone=self.mac.tick({'load':want['load'],'seek':want['seek'],'position':6,'playing':True},False)
+        self.assertEqual((gone['active'],gone['playing']),(False,False))
+    def test_controls_reach_this_mac_and_never_the_network(self):
+        room=dict(self.local.DEVICE)
+        with patch.object(self.s,'mac',self.mac),patch.object(self.s,'devices',[room]),patch.object(self.s,'config',{'selected':[room['id']],'leader':room['id'],'bookmarks':{}}),patch.object(self.s,'sonos_soap') as network:
+            self.s.action({'action':'volume','value':30});self.s.action({'action':'mute','value':True})
+            self.assertEqual((self.mac.volume,self.mac.muted),(30,True))
+            state=self.s.read_room(room);self.assertTrue(state['online']);self.assertEqual(state['volume'],30)
+            with self.assertRaisesRegex(ValueError,'for Sonos'):self.s.action({'action':'tune','id':room['id'],'field':'bass','value':3})
+            network.assert_not_called()
+    def test_play_starts_this_macs_player_without_a_speaker_address(self):
+        room=dict(self.local.DEVICE);stop=threading.Event()
+        def app():   # the app's player: does what it is told, half a minute in
+            want=self.mac.tick({},True)
+            while not stop.wait(.05):want=self.mac.tick({'load':want['load'],'seek':want['seek'],'position':30,'duration':3600,'playing':want['playing']},True)
+        with patch.object(self.s,'mac',self.mac),patch.object(self.s,'devices',[room]),patch.object(self.s,'rows',[{'id':'a','title':'Set','path':'/music/set.aac'}]),patch.object(self.s,'config',{'selected':[room['id']],'leader':room['id']}),patch.object(self.s,'save'),patch.object(self.s.library,'prepare',return_value='/set.m4a'),patch.object(self.s,'sonos_soap') as network,patch.object(self.s.socket,'socket') as sock:
+            threading.Thread(target=app,daemon=True).start()
+            try:self.assertEqual(self.s.play_file('a',room)['message'],'Playing Set')
+            finally:stop.set()
+            self.assertEqual(self.s.config['route'],'/set.m4a');network.assert_not_called();sock.assert_not_called()
 
 class DistributionTests(unittest.TestCase):
     def test_build_metadata_does_not_install_background_service(self):

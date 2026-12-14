@@ -172,7 +172,7 @@ function profileOf(r){return Object.keys(PROFILES).find(k=>{const [b,t,l]=PROFIL
 function renderSound(){
   const playing=playingRooms(),rooms=(state.connected?(state.rooms||[]):[]).slice().sort((a,b)=>playing.includes(b.id)-playing.includes(a.id));
   const active=rooms.filter(r=>playing.includes(r.id)),current=new Set(active.map(profileOf));
-  $$('[data-preset]').forEach(b=>{b.setAttribute('aria-pressed',String(current.size===1&&current.has(b.dataset.preset)));b.disabled=!active.length});
+  $$('[data-preset]').forEach(b=>{b.setAttribute('aria-pressed',String(current.size===1&&current.has(b.dataset.preset)));b.disabled=!active.some(r=>!r.local)});
   $('#soundWhere').textContent=active.length?'Playing in '+active.map(r=>r.name).join(' + '):'';
   if(!$('#sound').classList.contains('active'))return;
   if([...editing].some(e=>$('#rooms').contains(e))||$$('#rooms select').includes(document.activeElement))return;
@@ -199,6 +199,7 @@ function renderSound(){
     };
     const signed=v=>(v>0?'+':'')+v;
     card.append(slider('Volume','volume',0,100,r.volume||0,v=>command('volume',{id:r.id,value:v}),v=>v+'%'));
+    if(r.local){box.append(card);continue}   // this Mac: its own sound output, no Sonos tuning
     card.append(slider('Bass','bass',-10,10,r.bass||0,v=>command('tune',{id:r.id,field:'bass',value:v}),signed,true));
     card.append(slider('Treble','treble',-10,10,r.treble||0,v=>command('tune',{id:r.id,field:'treble',value:v}),signed,true));
     const switches=document.createElement('div');switches.className='switches';
