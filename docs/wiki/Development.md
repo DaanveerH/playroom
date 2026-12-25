@@ -5,6 +5,7 @@
 ```sh
 python3 scripts/demo_server.py                      # http://127.0.0.1:8790
 python3 scripts/demo_server.py --blueprint my-home.json
+python3 scripts/demo_server.py --starter           # the furnished starter layout
 ```
 
 The demo serves the real `web/` files with pretend speakers, a sample library, and a synthetic 124 BPM beat for the visualizers. Grouping, volume and sound controls work against the pretend speakers. Open a tab directly with `?tab=listen|music|rooms|sound|visual`.
@@ -48,4 +49,4 @@ With the demo running: `./scripts/screenshots.sh` writes `docs/images/*.png` at 
 
 1. Change the bundle identifier and helper label in `install.py`, `install.sh` and `App.swift` (`io.github.daanveerh.playroom`).
 2. Run the demo, change `web/`, keep the tests passing.
-3. Add a blueprint of your own home under Set up rooms; it stays on your Mac.
+3. Add a blueprint of your own home under Map settings; it stays on your Mac.

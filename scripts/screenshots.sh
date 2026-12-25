@@ -6,7 +6,7 @@ root="${0:A:h:h}"; url="${1:-http://127.0.0.1:8790}"
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [[ -x "$chrome" ]] || { echo "Needs Google Chrome for headless screenshots."; exit 1; }
 mkdir -p "$root/docs/images"
-shot(){ "$chrome" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,900 \
+shot(){ "$chrome" --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,900 \
     --virtual-time-budget="$2" --screenshot="$3" "$url/?tab=$1" 2>/dev/null; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 for tab in listen music rooms sound visual; do

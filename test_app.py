@@ -1,4 +1,4 @@
-import os,atexit
+import os,atexit,math
 import unittest,tempfile,threading,urllib.request,urllib.error,json,subprocess,time
 from pathlib import Path
 from unittest.mock import patch
@@ -429,6 +429,19 @@ class BlueprintTests(unittest.TestCase):
             server.save_blueprint(json.dumps({'rooms':[{'name':'Den','rect':[0,0,5,5]}]}))
             self.assertEqual(server.load_home()['rooms'][0]['id'],'den')
 
+    def test_a_failed_import_changes_nothing(self):
+        import server
+        with tempfile.TemporaryDirectory() as directory,patch.object(server,'HOME',Path(directory)/'home.json'),patch.object(server,'config',{'layout':{'A':{'place':'den'}}}):
+            server.HOME.write_text('{"rooms":[{"name":"Den","rect":[0,0,5,5]}]}')
+            with patch.object(server,'save',side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):server.save_blueprint(json.dumps({'rooms':[{'name':'New','rect':[0,0,5,5]}]}))
+            self.assertEqual(server.load_home()['rooms'][0]['id'],'den');self.assertEqual(server.config['layout'],{'A':{'place':'den'}})
+    def test_walls_that_follow_the_rooms_survive_a_round_trip(self):
+        rooms=[{'name':f'R{i}','poly':[[i*40+math.cos(k/16*6.283)*9,math.sin(k/16*6.283)*9] for k in range(16)]} for i in range(40)]
+        plan=self.b.normalize({'rooms':rooms});self.assertEqual(len(plan['walls']),640);self.assertTrue(plan['autoWalls'])
+        self.assertEqual(len(self.b.normalize(json.loads(json.dumps(plan)))['walls']),640)
+        self.assertNotIn('autoWalls',self.b.normalize({'rooms':rooms[:1],'walls':[]}))
+
 class MigrationTests(unittest.TestCase):
     def test_old_roomtone_folder_moves_and_keeps_prepared_audio(self):
         import media
@@ -467,3 +480,246 @@ class VideoProgressTests(unittest.TestCase):
                 first=controller.source(row)['path'];self.assertIsNotNone(first)   # older naming is adopted
                 os.utime(source,(1,1))                                               # only the date changes
                 self.assertEqual(controller.source(row)['path'],first)
+
+class FurnitureTests(unittest.TestCase):
+    def test_furniture_model_and_validation(self):
+        import blueprint as b
+        data={'rooms':[{'name':'Den','rect':[0,0,15,15]}],
+              'speakers':[{'room':'den','model':'five','at':[7,1]}],
+              'furniture':[{'kind':'desk','at':[4,3],'size':[4,2],'turn':-90},{'kind':'lamp','at':[3,4]}]}
+        plan=b.normalize(data)
+        self.assertEqual(b.normalize(plan),plan)
+        self.assertEqual(plan['speakers'][0]['model'],'five')
+        self.assertEqual(plan['furniture'][0],data['furniture'][0])
+        self.assertEqual(plan['furniture'][1],{'kind':'lamp','at':[3,4],'turn':0})
+        for update in ({'kind':'couch'},{'kind':[]},{'at':[1]},{'turn':False},{'turn':float('inf')},
+                       {'size':[3]},{'size':[0,1]},{'at':[0,10**400]}):
+            with self.assertRaisesRegex(b.BlueprintError,'Furniture'):b.normalize({**data,'furniture':[{**data['furniture'][0],**update}]})
+        with self.assertRaisesRegex(b.BlueprintError,'model'):b.normalize({**data,'speakers':[{**data['speakers'][0],'model':'unknown'}]})
+
+    def test_starters_fit_and_leave_each_other_clear(self):
+        import blueprint as b
+        for room,kind in [('Bedroom','bed'),('Family room','sofa'),('Lounge','sofa'),('Living Room','sofa'),
+                          ('Dining','chair'),('Kitchen','table'),('Study','office-chair'),('Office','desk'),('This Mac','armchair')]:
+            for pair in (False,True):
+                plan=b.automatic([{'name':room,'pair':pair}])
+                self.assertEqual(plan['view'],{'turn':-24,'tilt':42})
+                self.assertIn(kind,[f['kind'] for f in plan['furniture']])
+                used=[]
+                for f in plan['furniture']+plan['speakers']:
+                    x,y=f['at'][:2];w,d=f['size'][:2]
+                    if f.get('turn',0)%180:w,d=d,w
+                    if f.get('kind')=='sofa':self.assertEqual(f['turn'],180)
+                    self.assertTrue(w/2<x<13-w/2 and d/2<y<15-d/2)
+                    for a,c,u,v in used:self.assertTrue(abs(a-x)>(w+u)/2 or abs(c-y)>(d+v)/2,(room,f))
+                    used.append((x,y,w,d))
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        import server as s
+        self.s=s
+        for key,val in dict(rows=[{'id':'a','title':'One'},{'id':'b','title':'Two'}],
+                            config={**s.DEFAULTS,'queue':[]},state={'currentId':'a'},preparations=threading.Lock(),
+                            transport_version=0,CONFIG=Path(_data.name)/'queue-settings.json').items():
+            p=patch.object(s,key,val);p.start();self.addCleanup(p.stop)
+        p=patch.object(s,'leader',return_value={'ip':'mock','id':'room'});p.start();self.addCleanup(p.stop)
+    def test_end_is_a_transition_not_a_pause_or_sleep(self):
+        before={'currentId':'a','leader':'room','updated':10,'transport':'PLAYING','duration':60,'position':58,'version':3}
+        after={**before,'updated':12,'position':0,'transport':'STOPPED'}
+        end=self.s.ran_out
+        self.assertTrue(end(before,after))
+        self.assertTrue(end(before,{**after,'updated':40}))
+        self.assertFalse(end(None,after))
+        self.assertFalse(end(after,after))
+        for change in ({'position':57},{'position':1},{'updated':40.001},{'updated':10},{'updated':9},
+                       {'currentId':'b'},{'currentId':None},{'leader':'other'},{'version':4},{'transport':'PLAYING'},
+                       {'transport':'PAUSED_PLAYBACK'},{'transport':'TRANSITIONING'}):
+            self.assertFalse(end(before,{**after,**change}),change)
+        for change in ({'position':23},{'duration':0},{'position':0},{'transport':'PAUSED_PLAYBACK'}):
+            self.assertFalse(end({**before,**change},after))
+        self.assertTrue(end(before,{**after,'currentId':None,'empty':True}))   # some speakers name no track once stopped
+        self.assertFalse(end(before,{**after,'currentId':None,'empty':True,'transport':'PLAYING'}))
+        mac={**before,'local':True};rest={**after,'local':True,'transport':'PAUSED_PLAYBACK'}
+        self.assertTrue(end(mac,rest))
+        self.assertFalse(end(mac,{**rest,'position':59}))
+        self.assertFalse(end({**mac,'position':30},rest))
+        self.assertFalse(end(mac,{**rest,'version':4}))
+    def test_order_duplicates_visible_indices_and_persistence(self):
+        s=self.s;s.config['queue']=[{'key':'m','id':'missing'},{'key':'n','id':'a'}]
+        with patch.object(s,'start_playback',return_value={'preparing':True}) as play:
+            s.action({'action':'queueAdd','id':'a'})
+            s.action({'action':'queueAdd','id':'carol-jingle-bells','next':True})
+            first=s.queue_rows()[0];self.assertEqual((first['id'],first['title']),('carol-jingle-bells','Jingle Bells'))
+            self.assertEqual([q['id'] for q in json.loads(s.CONFIG.read_text())['queue']],['carol-jingle-bells','a','a'])
+            keys=[q['key'] for q in s.queue_rows()];self.assertEqual(len(set(keys)),3)   # the same track twice is two entries
+            s.action({'action':'queueRemove','key':keys[1]})
+            s.action({'action':'queuePlay','key':keys[2]});play.assert_called_once_with('a',entry=keys[2])
+            s.action({'action':'next'});play.assert_called_with('carol-jingle-bells',entry=keys[0])
+            self.assertEqual(len(s.queue_rows()),2)   # they leave the list when they play, not before
+            s.config['queue']=[{'key':'x','id':'gone'}];s.advance();s.advance();self.assertEqual(play.call_count,2)
+            s.action({'action':'queueAdd','id':'b'});s.action({'action':'queueClear'})
+            self.assertEqual(s.queue_rows(),[])
+    def test_busy_or_bad_request_does_not_consume_music(self):
+        s=self.s;s.config['queue']=[{'key':'k','id':'a'}];s.preparations.acquire()
+        for a in ({'action':'queuePlay','key':'k'},{'action':'next'},{'action':'queueAdd','id':'bad'},
+                  {'action':'queueRemove','key':'gone'},{'action':'queuePlay'},{'action':'queuePlay','index':0}):
+            with self.assertRaises(ValueError):s.action(a)
+            self.assertEqual(s.config['queue'],[{'key':'k','id':'a'}])
+    def start(self,entry,during=lambda:None,fail=None):
+        """Play one entry with a pretend speaker; `during` runs while the audio is being prepared."""
+        s=self.s;sent=[]
+        def prepare(row,progress):
+            during()
+            if fail:raise RuntimeError(fail)
+            return '/a.m4a'
+        def soap(ip,service,action,**args):
+            sent.append(action);return {'CurrentTransportState':'PLAYING','RelTime':'0:00:02'}
+        s.config['queue']=[{'key':'k','id':'a'},{'key':'l','id':'a'}]
+        with patch.object(s,'commands',threading.Lock()),patch.object(s,'leader',return_value={'ip':'mock','id':'room','local':True}),patch.object(s.library,'prepare',side_effect=prepare),patch.object(s,'soap',side_effect=soap),patch.object(s,'preparation',{'active':False}):
+            s.start_playback('a',entry=entry);self.assertTrue(s.preparations.acquire(timeout=3));s.preparations.release()
+            return sent,[q['key'] for q in s.config['queue']],s.preparation
+    def test_an_entry_leaves_the_list_only_when_it_plays(self):
+        sent,left,_=self.start('k');self.assertEqual(sent[:2],['SetAVTransportURI','Play']);self.assertEqual(left,['l'])
+        sent,left,status=self.start('k',fail='Unreadable');self.assertEqual((sent,left),([],['k','l']));self.assertEqual(status['error'],'Unreadable')
+    def test_stop_during_preparation_wins(self):
+        s=self.s
+        for name in ('pause','stop'):
+            sent,left,status=self.start('k',during=lambda:s.action({'action':name}))
+            self.assertEqual(sent,[name.capitalize()]);self.assertEqual(left,['k','l']);self.assertFalse(status.get('error'))
+        sent,left,_=self.start('k',during=lambda:s.action({'action':'queueClear'}));self.assertEqual((sent,left),([],[]))
+    def test_changing_state_on_the_way_to_stopped_still_advances(self):
+        import local
+        s=self.s;s.config.update(queue=[{'key':'2','id':'b'}],selected=['room'],route='/song',current={'id':'a','title':'One'})
+        speaker={'id':'room','name':'Room','ip':'mock','coordinator':'room'};steps=iter([('PLAYING','0:00:59'),('TRANSITIONING','0:00:59'),('STOPPED','0:00:00')]);now={}
+        def soap(ip,service,action,**args):
+            return {'CurrentTransportState':now['state'],'RelTime':now['at'],'TrackDuration':'0:01:00','TrackURI':'http://x/song','CurrentVolume':'9','CurrentMute':'0','CurrentBass':'0','CurrentTreble':'0','CurrentLoudness':'1'}
+        def step(_=0):now['state'],now['at']=next(steps)
+        step()
+        with patch.object(s,'leader',return_value=speaker),patch.object(s,'devices',[speaker]),patch.object(s,'refresh_devices'),patch.object(s,'soap',side_effect=soap), \
+             patch.object(s,'start_playback') as play,patch.object(s.time,'sleep',side_effect=step):
+            with self.assertRaises((StopIteration,RuntimeError)):s.poll()
+            play.assert_called_once_with('b',entry='2')
+    def test_carols_and_regular_files_have_separate_neighbours(self):
+        s=self.s
+        with patch.object(s,'start_playback') as play:
+            s.state['currentId']='b';s.action({'action':'next'});play.assert_called_with('a')
+            s.state['currentId']=s.carols[0]['id'];s.action({'action':'previous'});play.assert_called_with(s.carols[-1]['id'])
+            s.action({'action':'next'});play.assert_called_with(s.carols[1]['id'])
+    def test_poll_consumes_one_item_only_once(self):
+        import local
+        s=self.s;s.config.update(queue=[{'key':k,'id':i} for k,i in (('1','gone'),('2','b'),('3','a'))],selected=['room'],route='/song',current={'id':'a','title':'One'})
+        speaker={**local.DEVICE,'id':'room','coordinator':'room'}
+        player=local.Mac();player.uri='/song';player.path='mock';player.playing=True
+        player.heard={'position':59,'sampled':time.time(),'duration':60,'playing':True}
+        calls=[]
+        def step(seconds):
+            calls.append(seconds)
+            if len(calls)==3:raise StopIteration
+            player.tick({'load':player.load,'seek':player.seek,'ended':True,'duration':60},True)
+        with patch.object(s,'leader',return_value=speaker),patch.object(s,'devices',[speaker]),patch.object(s,'mac',player),patch.object(s,'last_discovery',time.monotonic()), \
+             patch.object(s,'start_playback',return_value={'preparing':True}) as play,patch.object(s.time,'sleep',side_effect=step), \
+             patch.object(s,'refresh_devices') as refresh,patch.object(s,'sonos_soap') as external:
+            with self.assertRaises(StopIteration):s.poll()
+            refresh.assert_not_called();external.assert_not_called();play.assert_called_once_with('b',entry='2')
+
+class ControllerHTTPTests(unittest.TestCase):
+    def test_large_blueprints_only_preserve_layout_and_public_catalogue(self):
+        import server as s
+        class TestHandler(s.Handler):
+            def allowed(self):return self.headers.get('X-Playroom-Token')==s.token
+        saved={'speaker':{'place':'den','first':'right'}}
+        with tempfile.TemporaryDirectory() as root,patch.object(s,'HOME',Path(root)/'home.json'),patch.object(s,'save'), \
+             patch.object(s,'config',{**s.DEFAULTS,'layout':saved,'queue':[{'key':'k','id':'carol-silent-night'}]}),patch.object(s,'state',{}), \
+             ThreadingHTTPServer(('127.0.0.1',0),TestHandler) as http:
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            def request(path='/api/action',a=None):
+                req=urllib.request.Request('http://127.0.0.1:'+str(http.server_port)+path,
+                    data=json.dumps(a).encode() if a is not None else None,headers={'X-Playroom-Token':s.token})
+                with urllib.request.urlopen(req,timeout=5) as response:return json.load(response)
+            try:
+                data={'rooms':[{'name':'Den','rect':[0,0,13,15]}],'furniture':[{'kind':'chair','at':[4,3]}]*550}
+                raw=json.dumps(data);self.assertGreater(len(raw),16384)
+                action={'action':'blueprint','keep':True,'text':raw}
+                request(a={**action,'text':raw.ljust(1_000_000)})
+                self.assertEqual(len(request('/api/home')['furniture']),550)
+                self.assertEqual(s.config['layout'],saved)
+                for bad in ({**action,'action':'queueClear'},{**action,'junk':raw},{**action,'text':raw.ljust(1_000_001)}):
+                    with self.assertRaises(urllib.error.HTTPError) as e:request(a=bad)
+                    self.assertEqual(e.exception.code,400);e.exception.close()
+                self.assertEqual(request('/api/state')['queue'],[{'key':'k','id':'carol-silent-night','title':'Silent Night'}])
+                carols=request('/api/library?q=unmatched')['musicBox']
+                self.assertEqual(len(carols),6)
+                for row in carols:self.assertEqual(set(row),{'id','title','folder','format','hasVideo'})
+                request(a={**action,'keep':False});self.assertNotIn('layout',s.config)
+            finally:http.shutdown()
+
+class MusicBoxTests(unittest.TestCase):
+    def test_every_bar_and_duration(self):
+        import musicbox as m
+        for song in m.BOOK:
+            bars=list(m.bars(song))
+            self.assertTrue(60<=len(bars)*song[1]*15/song[2]<=117)
+    def test_familiar_phrases(self):
+        """The parts people would notice, as semitones from the key note."""
+        import musicbox as m
+        tunes={'Deck the Halls':(16,24,[4,6,7,9,11,12,11,9,7]),'Good King Wenceslas':(0,7,[0,0,0,2,0,0,-5]),'Jingle Bells':(0,11,[4,4,4,4,4,4,4,7,0,2,4]),
+               'Silent Night':(0,8,[7,9,7,4,7,9,7,4]),'Joy to the World':(0,8,[12,11,9,7,5,4,2,0])}
+        for song in m.BOOK:
+            if song[0] not in tunes:continue
+            notes=[n-60 for _,_,bar in m.bars(song) for n,_ in bar if n];phrase=tunes[song[0]][2]
+            self.assertTrue(any(notes[i:i+len(phrase)]==phrase for i in range(len(notes))),song[0])
+    def test_render_cache_and_failed_encoding(self):
+        import musicbox as m
+        from array import array
+        with tempfile.TemporaryDirectory() as root,patch.object(m,'mix',return_value=array('f',[.5]*200)) as mix:
+            path=Path(root)/'musicbox/test.m4a';row={**m.catalogue()[0],'path':str(path)}
+            with patch.object(subprocess,'run',side_effect=RuntimeError('FFmpeg')):
+                with self.assertRaises(RuntimeError):m.render(row,None)
+            self.assertEqual(list(path.parent.iterdir()),[])
+            m.render(row,None);self.assertTrue(path.is_file());m.render(row,None)
+            self.assertEqual(mix.call_count,2)
+    def test_carol_playback_uses_registered_audio_and_no_library_row(self):
+        import server as s,local
+        with tempfile.TemporaryDirectory() as root,patch.object(s,'config',{}),patch.object(s,'save'), \
+             patch.object(s,'leader',return_value=local.DEVICE),patch.object(s,'rows',[]), \
+             patch.object(library,'REGISTRY',Path(root)/'media.json'),patch.object(s.musicbox,'render') as render, \
+             patch.object(s,'soap',side_effect=[{},{},{'CurrentTransportState':'PLAYING'},{'RelTime':'00:00:01'}]):
+            path=Path(root)/'musicbox/carol-silent-night.m4a';path.parent.mkdir();path.touch()
+            row={**s.carols[1],'path':str(path)}
+            with patch.object(s,'carols',[row]):s.play_file(row['id'])
+            render.assert_called_once()
+            self.assertEqual(json.loads(library.REGISTRY.read_text())[s.config['route']],str(path))
+            self.assertEqual(s.config['current']['title'],'Silent Night')
+            self.assertNotIn('path',s.config['current'])
+    def test_encoded_music_box(self):
+        """Measure the final stereo AAC. Compare the opening eight notes to the written part."""
+        import musicbox as m,math
+        from array import array
+        def power(samples,note):
+            # Goertzel filter at a piano key's fundamental.
+            k=2*math.cos(math.tau*440*2**((note-69)/12)/8000)
+            p=q=0.
+            for v in samples:p,q=k*p-q+v,p
+            return p*p+q*q-k*p*q
+        with tempfile.TemporaryDirectory() as root,patch.object(library,'STORE',Path(root)):
+            for row in m.catalogue():
+                with self.subTest(title=row['title']):
+                    path=Path(root)/'musicbox'/(row['id']+'.m4a')
+                    m.render({**row,'path':str(path)},lambda n:None)
+                    def decode(*extra):
+                        return array('f',subprocess.check_output([library.FFMPEG,'-v','error','-i',str(path),*extra,'-f','f32le','-']))
+                    audio=decode()
+                    self.assertTrue(60<=len(audio)/88200<=120)
+                    self.assertTrue(.3<max(max(audio),-min(audio))<1)
+                    self.assertLess(max(map(abs,audio[:800]+audio[-800:])),.005)
+                    del audio
+                    samples=decode('-ac','1','-ar','8000','-t','20')
+                    song=m.SONGS[row['id']];tick=15/song[2];at=.06
+                    opening=[n for _,_,notes in m.bars(song) for n in notes if n[0]][:8]
+                    self.assertEqual(len(opening),8)
+                    for pitch,length in opening:
+                        x=samples[round((at+.01)*8000):round((at+min(.20,length*tick-.005))*8000)]
+                        window=[v*math.sin(math.pi*i/len(x))**2 for i,v in enumerate(x)]
+                        self.assertEqual(max(range(30,100),key=lambda n:power(window,n)),pitch)
+                        at+=length*tick
+            self.assertEqual(library.scan([root]),[])

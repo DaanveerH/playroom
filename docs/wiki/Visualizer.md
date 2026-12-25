@@ -19,12 +19,18 @@ Colour is pitch, low to high: magenta, orange, amber, green, cyan, violet. Peaks
 
 ## Visual: waves through the room
 
-The floor of every playing room is a grid of cells about 3 inches apart, drawn on a canvas under the room so furniture still stands in front.
+The floor of every room is a grid of cells about 3 inches apart. `home.js` lays them out once; the shaders in `web/stage.js` decide what each one says, every frame. The last five seconds of sound are kept as a small strip of bass, mids and highs that every shader can read.
 
-- **Distance is time.** A cell `d` feet from its nearest playing speaker shows what played `d / 7` seconds ago. Each kick leaves the speaker as a ring you can follow.
+- **Distance is time.** A cell `d` feet from its nearest playing speaker shows what played `d / 7` seconds ago. Each kick leaves the speaker as a ring you can follow, and lifts the floor a little as it passes.
 - **Air takes the highs.** Bass fades slowly with distance, mids faster, highs within a few feet, as in a real room.
-- **Colour is the part of the music** that carries the cell: magenta bass, amber mids, cyan highs. Strong highs add small `' * +` flecks near the speaker.
+- **Colour is the part of the music** that carries the cell. Strong highs add small `* +` flecks near the speaker.
 - **The character is the loudness:** `. , :` quiet, `; - = ~` building, and on a crest a stroke along the ring (`- \ | /`, picked from the ring's direction on screen).
-- Each speaker glows softly with the bass it is sending out now.
+- **Light.** The same wave lights the walls and furniture it reaches, strongest near the floor. The TV shows a tiny spectrum.
 
-Tuning lives at the top of the waves code in `web/home.js` (`SPEED`, the fade factors, the character sets).
+Walls between you and a room fold down as you turn. Sound stays in the room it plays in.
+
+Drawing costs little: it stops when the tab or window is hidden or nothing moves, rests after a minute of pause, and large windows are drawn at a capped resolution. With Reduce Motion on, nothing drifts, falls or lifts.
+
+## Christmas
+
+`season.js` only places things; their light comes from the same strip of sound. The tree's string runs from now (bottom) to 2.2 seconds ago (top). Wall lights brighten as a wave reaches them. Presents hop on the kick. Snow swirls when you spin the view, and settles on the bars in Listen until a beat throws it off.
