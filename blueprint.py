@@ -13,8 +13,10 @@ Only `rooms` is required. See docs/wiki/Blueprints.md for the format and example
 """
 import math,re
 
-LIMITS={'rooms':40,'walls':600,'boxes':600,'flats':100,'speakers':64,'points':64}
+LIMITS={'rooms':40,'walls':600,'boxes':600,'furniture':600,'flats':100,'speakers':64,'points':64}
 TONES=('wall','sill','stone','wood','soft','bed','dark','white','metal','glass')
+KINDS=('sofa armchair chair office-chair stool coffee-table table round-table tv bed nightstand '
+       'desk shelf dresser lamp plant rug fireplace poster tree').split()
 SPEAKER_SIZE=[.6,.6,.7]
 
 class BlueprintError(ValueError):pass
@@ -22,7 +24,7 @@ class BlueprintError(ValueError):pass
 def slug(text):return re.sub(r'[^a-z0-9]+','-',str(text).lower()).strip('-')[:40]
 
 def number(value,name,low=-2000,high=2000):
-    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):raise BlueprintError(f'{name} must be a number.')
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or (isinstance(value,float) and not math.isfinite(value)):raise BlueprintError(f'{name} must be a number.')
     if not low<=value<=high:raise BlueprintError(f'{name} is out of range.')
     return round(float(value),3)
 
@@ -77,8 +79,8 @@ def normalize(data):
         if spot is not None:entry['at']=point(spot,name+' label position')
         rooms.append(entry)
     if not rooms:raise BlueprintError('Add at least one room.')
-    walls=[]
-    for w in items(data,'walls'):
+    walls=[];drawn='walls' in data and data.get('autoWalls') is not True   # otherwise walls follow the rooms
+    for w in items(data,'walls') if drawn else []:
         if not isinstance(w,dict):raise BlueprintError('Each wall must be an object.')
         kind=w.get('kind','wall')
         if kind not in ('wall','window','counter'):raise BlueprintError('Wall kind must be wall, window, or counter.')
@@ -86,7 +88,7 @@ def normalize(data):
         if kind!='wall':wall['kind']=kind
         if kind=='counter':wall['depth']=number(w.get('depth',1.2),'Counter depth',.2,6);wall['height']=number(w.get('height',3.4),'Counter height',.5,8)
         walls.append(wall)
-    if 'walls' not in data:walls=walls_from(rooms)
+    if not drawn:walls=walls_from(rooms)
     boxes=[]
     for b in items(data,'boxes'):
         if not isinstance(b,dict):raise BlueprintError('Each box must be an object.')
@@ -100,6 +102,17 @@ def normalize(data):
     flats=[]
     for f in items(data,'flats'):
         if isinstance(f,dict)and isinstance(f.get('poly'),list) and 3<=len(f['poly'])<=LIMITS['points']:flats.append({'poly':[point(p,'Rug point') for p in f['poly']]})
+    furniture=[]
+    for i,f in enumerate(items(data,'furniture')):
+        name=f'Furniture item {i+1}'
+        if not isinstance(f,dict):raise BlueprintError(f'{name} must be an object.')
+        if f.get('kind') not in KINDS:raise BlueprintError(f'{name}: choose a kind from '+', '.join(KINDS)+'.')
+        entry={'kind':f['kind'],'at':point(f.get('at'),name+' position'),'turn':number(f.get('turn',0),name+' turn',-720,720)}
+        if 'size' in f:
+            size=f['size']
+            if not isinstance(size,(list,tuple)) or len(size)!=2:raise BlueprintError(f'{name} size must be [width, depth].')
+            entry['size']=[number(size[0],name+' width',.05,100),number(size[1],name+' depth',.05,100)]
+        furniture.append(entry)
     speakers=[]
     for s in items(data,'speakers'):
         if not isinstance(s,dict):raise BlueprintError('Each speaker must be an object.')
@@ -112,6 +125,9 @@ def normalize(data):
         size=s.get('size') or SPEAKER_SIZE
         if not isinstance(size,(list,tuple)) or len(size)!=3:raise BlueprintError('Speaker size must be [width, depth, height].')
         entry={'place':place,'at':[x,y,z],'size':[number(v,'Speaker size',.1,10) for v in size],'label':text(s.get('label') or s.get('role'),'Speaker label')}
+        if 'model' in s:
+            if s['model'] not in ('five','one'):raise BlueprintError('Speaker model must be five or one.')
+            entry['model']=s['model']
         if s.get('stand'):entry['stand']=True
         speakers.append(entry)
     view={}
@@ -119,20 +135,38 @@ def normalize(data):
         if 'turn' in data['view']:view['turn']=number(data['view']['turn'],'View turn',-720,720)
         if 'tilt' in data['view']:view['tilt']=number(data['view']['tilt'],'View tilt',15,80)
     return {'name':text(data.get('name'),'Name','My home'),'wall':number(data.get('wall',3.2),'Wall height',.5,20),'view':view,
-            'rooms':rooms,'walls':walls,'boxes':boxes,'flats':flats,'speakers':speakers}
+            **({} if drawn else {'autoWalls':True}),'rooms':rooms,'walls':walls,'boxes':boxes,'flats':flats,'furniture':furniture,'speakers':speakers}
+
+def furnish(name,x):
+    # Centre, footprint and facing in a 13 × 15 room. Keep the north wall for speakers.
+    if 'bed' in name:
+        pieces=[('bed',6.5,6,5.5,7,0),('nightstand',2.5,3.5,1.8,1.8,0),
+                ('nightstand',10.5,3.5,1.8,1.8,0),('rug',6.5,11,6,2,0),('dresser',6.5,13.8,5,1.6,180)]
+    elif any(k in name for k in ('living','lounge','family')):
+        pieces=[('sofa',6.5,11,7,3,180),('coffee-table',6.5,7.6,4,2,0),('rug',6.5,4.2,7,3.5,0),
+                ('lamp',11.4,10,1.4,1.4,0),('plant',1.7,4,1.8,1.8,0)]
+    elif 'kitchen' in name or 'dining' in name:
+        pieces=[('table',6.5,7.5,6,3.2,0)]+[('chair',cx,y,1.7,1.8,turn)
+                for cx in (5,8) for y,turn in ((4.7,0),(10.3,180))]
+    elif 'office' in name or 'study' in name:
+        pieces=[('desk',6.5,5,5.5,2.6,0),('office-chair',6.5,8,2.4,2.4,180),('shelf',1.1,8,5,1.4,270)]
+    else:
+        pieces=[('rug',6.5,6,6,4,0),('armchair',6.5,10.5,3,3,180),('lamp',9.5,10,1.4,1.4,0)]
+    return [{'kind':kind,'at':[x+cx,y],'size':[w,d],'turn':turn} for kind,cx,y,w,d,turn in pieces]
 
 def automatic(devices):
     """A starter blueprint: one room per Sonos room, side by side, with its speakers on the far wall."""
-    rooms=[];speakers=[];x=0;W,D=13,15
+    rooms=[];speakers=[];furniture=[];x=0;W,D=13,15
     for d in devices:
         rid=slug(d.get('name')) or slug(d.get('id'))
         if any(r['id']==rid for r in rooms):continue
         rooms.append({'id':rid,'name':d.get('name') or 'Room','rect':[x,0,W,D]})
+        furniture.extend(furnish(rooms[-1]['name'].lower(),x))
         if d.get('pair'):
             speakers+= [{'room':rid,'at':[x+3,1.2],'label':'left'},{'room':rid,'at':[x+W-3,1.2],'label':'right'}]
         else:speakers.append({'room':rid,'at':[x+W/2,1.2],'height':2.2,'size':[1.2,.55,.7],'stand':True})
         x+=W
     if not rooms:return {}
-    plan=normalize({'name':'Starter layout','rooms':rooms,'speakers':speakers})
+    plan=normalize({'name':'Starter layout','rooms':rooms,'speakers':speakers,'furniture':furniture,'view':{'turn':-24,'tilt':42}})
     plan['automatic']=True
     return plan

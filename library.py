@@ -15,6 +15,7 @@ def scan(roots):
     files={};videos={}
     for root in roots:
         for base,dirs,names in os.walk(Path(root).expanduser()):
+            if Path(base)==STORE/'musicbox':dirs.clear();continue
             dirs[:]=[d for d in dirs if not d.startswith('.') and d not in ('node_modules','Library','site-scrape')]
             for name in names:
                 p=Path(base)/name
@@ -80,6 +81,9 @@ def prepare(row,progress=lambda value:None):
         finally:
             temp.unlink(missing_ok=True)
     progress(100)
+    return register(out)
+
+def register(out):
     route=f'/{out.name}'
     registry=json.loads(REGISTRY.read_text()) if REGISTRY.exists() else {}
     registry[route]=str(out);tmp=REGISTRY.with_suffix('.tmp');tmp.write_text(json.dumps(registry));tmp.replace(REGISTRY)

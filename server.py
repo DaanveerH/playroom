@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
 from sonos import soap as sonos_soap,discover,topology,seconds,timestamp
 from media import STORE
-import library
+import library,musicbox
 from video import NativeVideo
 import downloads
 import blueprint
@@ -14,12 +14,62 @@ import local
 from spectrum import Spectrum
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
-DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None}
+DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None, 'queue':[]}
 config={**DEFAULTS,**(json.loads(CONFIG.read_text()) if CONFIG.exists() else {})}
 lock=threading.RLock();commands=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
 rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
 preparation={'active':False}
 mac=local.Mac()
+carols=[{**r,'path':str(STORE/'musicbox'/(r['id']+'.m4a'))} for r in musicbox.catalogue()]
+transport_version=0  # Ignore poll samples spanning a manual transport change.
+stop_version=0       # Pauses and stops so far. Music still being prepared when one arrives must not start.
+
+class Cancelled(Exception):pass
+
+def track(identity):
+    return next((r for r in (carols if identity in musicbox.SONGS else rows) if r['id']==identity),None)
+
+def queue_rows():
+    """Up next. Each entry has its own key, so a button always means the entry it was drawn for."""
+    titles={r['id']:r['title'] for r in rows+carols} if config.get('queue') else {}
+    return [{**q,'title':titles[q['id']]} for q in config.get('queue',[]) if q['id'] in titles]
+
+def set_queue(entries):
+    config['queue']=[{'key':q['key'],'id':q['id']} for q in entries]
+    save()
+
+def queue_action(name,a):
+    entries=queue_rows()
+    if name=='queueAdd':
+        identity=a.get('id')
+        if not isinstance(identity,str) or not track(identity):raise ValueError('Choose music in your library.')
+        entries.insert(0 if a.get('next') is True else len(entries),{'key':secrets.token_hex(6),'id':identity})
+    elif name=='queueClear':entries=[]
+    else:
+        entry=next((q for q in entries if q['key']==a.get('key')),None)
+        if not entry:raise ValueError('That track is no longer in up next.')
+        if name=='queuePlay':return start_playback(entry['id'],entry=entry['key'])
+        entries.remove(entry)
+    set_queue(entries)
+    return {'ok':True}
+
+def advance():
+    """Start the head of up next. It leaves the list when it plays (play_file), so a failure loses nothing."""
+    entries=queue_rows()
+    if entries:return start_playback(entries[0]['id'],entry=entries[0]['key'])
+    if config.get('queue'):set_queue([])
+
+def ran_out(before,after):
+    # A playing local file reached its end, then the same transport reset to zero.
+    if not before or before['transport']!='PLAYING' or not before.get('currentId'):return False
+    if any(before.get(k)!=after.get(k) for k in ('leader','version')):return False
+    if after.get('currentId')!=before['currentId'] and not after.get('empty'):return False   # empty: a stopped speaker that names no track
+    if after['transport']!=('PAUSED_PLAYBACK' if after.get('local') else 'STOPPED'):return False
+    elapsed=after['updated']-before['updated']
+    remaining=before['duration']-before['position']
+    return (0<elapsed<=30 and before['position']>0 and after['position']==0
+            and 0<=remaining<=min(6,elapsed+1.5))
+
 
 def soap(ip,service,action,**args):
     # One call shape for every speaker; this Mac answers for itself.
@@ -38,20 +88,22 @@ def video_snapshot():
 
 video=NativeVideo()
 
-def start_playback(identity,with_video=False):
-    global preparation
-    row=next((r for r in rows if r['id']==identity),None)
+def start_playback(identity,with_video=False,entry=None):
+    global preparation,transport_version
+    row=track(identity)
     if not row:raise ValueError('This file is no longer in your library. Refresh music.')
     if with_video and not row.get('videoPath'):raise ValueError('This music has no video file.')
     target=dict(leader())
     if not preparations.acquire(blocking=False):raise ValueError('Audio is already being prepared. Please wait for the progress below.')
+    transport_version+=1;asked=stop_version
     preparation={'active':True,'id':identity,'title':row['title'],'progress':0,'error':None}
     def work():
         global preparation
         try:
-            play_file(identity,target)
+            play_file(identity,target,asked,entry)
             if with_video:video.open(row)
             preparation={**preparation,'active':False,'progress':100}
+        except Cancelled:preparation={'active':False}
         except Exception as e:preparation={**preparation,'active':False,'error':str(e)}
         finally:preparations.release()
     threading.Thread(target=work,daemon=True).start()
@@ -139,6 +191,7 @@ def read_room(d):
 
 def poll():
     global state,busy,last_discovery
+    previous=None
     while True:
         try:
             if not devices:refresh_devices(force=True)
@@ -146,7 +199,7 @@ def poll():
             elif not mac.playing and time.monotonic()-last_discovery>8:
                 # On this Mac: look for Sonos now and then, off to the side, never while it plays.
                 last_discovery=time.monotonic();threading.Thread(target=refresh_devices,kwargs={'force':True},daemon=True).start()
-            d=leader();ip=d['ip'];started=time.time()
+            d=leader();ip=d['ip'];started=time.time();version=transport_version
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                 fs=[pool.submit(soap,ip,'AVTransport','GetTransportInfo',InstanceID=0),pool.submit(soap,ip,'AVTransport','GetPositionInfo',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupVolume',InstanceID=0),pool.submit(soap,ip,'GroupRenderingControl','GetGroupMute',InstanceID=0)]
                 room_states=list(pool.map(read_room,devices))
@@ -168,7 +221,15 @@ def poll():
                 room_states=[{**r,**{k:newer[r['id']][k] for k in ('volume','side') if k in newer.get(r['id'],{})}} for r in room_states]
                 vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
             state={'connected':True,'error':None,'rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            sample={**state,'transport':transport.get('CurrentTransportState'),'local':d.get('local'),'version':version,'empty':not route}
+            if ran_out(previous,sample):
+                with commands:
+                    if version==transport_version and leader()['id']==d['id'] and not preparations.locked():
+                        try:advance()
+                        except ValueError as e:logging.info('Queue waiting: %s',e)
+            if sample['transport']!='TRANSITIONING':previous=sample   # a speaker may pass through this on its way to stopped
         except Exception as e:
+            previous=None
             state={**state,'connected':False,'rooms':[],'selected':[],'error':str(e),'updated':time.time()}
             if time.monotonic()-last_discovery>15:
                 try:refresh_devices(force=True)
@@ -275,13 +336,21 @@ def load_home():
     try:return blueprint.normalize(json.loads(raw))
     except (ValueError,blueprint.BlueprintError) as e:return {**blueprint.automatic(devices),'error':'Your blueprint could not be used: '+str(e)}
 
-def save_blueprint(text):
-    if not isinstance(text,str) or len(text)>1_000_000:raise ValueError('Choose a blueprint file under 1 MB.')
+def save_blueprint(text,keep=False):
+    if not isinstance(text,str) or len(text.encode())>1_000_000:raise ValueError('Choose a blueprint file under 1 MB.')
     try:data=json.loads(text)
     except ValueError as e:raise ValueError('That file is not valid JSON: '+str(e)) from None
     plan=blueprint.normalize(data)
+    # The map and what is matched to it change together, or not at all.
+    before=HOME.read_bytes() if HOME.exists() else None;matches=config.get('layout')
     tmp=HOME.with_suffix('.tmp');tmp.write_text(json.dumps(data,indent=1));tmp.replace(HOME)
-    config.pop('layout',None);save()
+    try:
+        if not keep:config.pop('layout',None);save()
+    except Exception:
+        if matches is not None:config['layout']=matches
+        if before is None:HOME.unlink()
+        else:tmp.write_bytes(before);tmp.replace(HOME)
+        raise
     return plan
 
 def layout(rooms):
@@ -299,27 +368,42 @@ def layout(rooms):
         result[r['id']]=entry
     return result
 
-def play_file(identity,target=None):
+def begin(row,route,target,asked,entry):
+    if asked not in (None,stop_version):raise Cancelled
+    if entry and not any(q['key']==entry for q in config.get('queue',[])):raise Cancelled   # taken off the list meanwhile
+    d=leader()
+    if target and (d['id'],d['ip'])!=(target['id'],target['ip']):raise ValueError('Your speakers changed during preparation. Choose the music again.')
+    if d.get('local'):host='127.0.0.1'
+    else:
+        s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        s.connect((d['ip'],1400));host=s.getsockname()[0];s.close()
+    uri=f'http://{host}:8775{route}'
+    metadata='<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="true"><dc:title>'+escape(row['title'])+'</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mp4:*">'+escape(uri)+'</res></item></DIDL-Lite>'
+    soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=uri,CurrentURIMetaData=metadata)
+    soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
+    config['current']=library.public(row);config['route']=route
+    if entry:config['queue']=[q for q in config['queue'] if q['key']!=entry]
+    save()
+    return d
+
+def play_file(identity,target=None,asked=None,entry=None):
+    """Prepare a track and start it. `asked` is stop_version when it was chosen; `entry` its key in up next."""
     global busy
-    row=next((r for r in rows if r['id']==identity),None)
+    row=track(identity)
     if not row:raise ValueError('This file is no longer in your library. Refresh music.')
     busy='Preparing audio…'
     try:
         def progress(value):
             global preparation
             preparation={**preparation,'progress':value}
-        route=library.prepare(row,progress);d=leader()
-        if target and (d['id'],d['ip'])!=(target['id'],target['ip']):raise ValueError('Your speakers changed during preparation. Choose the music again.')
-        if d.get('local'):host='127.0.0.1'
-        else:
-            s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-            s.connect((d['ip'],1400));host=s.getsockname()[0];s.close()
-        uri=f'http://{host}:8775{route}'
-        metadata='<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="true"><dc:title>'+escape(row['title'])+'</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mp4:*">'+escape(uri)+'</res></item></DIDL-Lite>'
-        soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=uri,CurrentURIMetaData=metadata)
-        soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
-        config['current']=library.public(row);config['route']=route;save()
+        if identity in musicbox.SONGS:
+            musicbox.render(row,progress)
+            route=library.register(Path(row['path']))
+        else:route=library.prepare(row,progress)
+        # From here to Play nothing else may command the speakers, and a stop pressed meanwhile wins.
+        with commands:d=begin(row,route,target,asked,entry)
         for attempt in range(12):
+            if asked not in (None,stop_version):break
             info=soap(d['ip'],'AVTransport','GetTransportInfo',InstanceID=0)
             pos=soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)
             if info.get('CurrentTransportState')=='PLAYING' and seconds(pos.get('RelTime'))>0:break
@@ -329,8 +413,11 @@ def play_file(identity,target=None):
     finally:busy=''
 
 def action(a):
-    global rows,busy,state,volume_set_at
+    global rows,busy,state,volume_set_at,transport_version,stop_version
     name=a['action']
+    if name in ('queueAdd','queueRemove','queueClear','queuePlay'):return queue_action(name,a)
+    if name in ('pause','stop','play','seek','group','reconnect'):transport_version+=1
+    if name in ('pause','stop'):stop_version+=1
     if name=='scan':
         busy='Finding your music…'
         try:rows=library.scan(config['roots']);return {'count':len(rows)}
@@ -355,7 +442,7 @@ def action(a):
         save();state={**state,'layout':layout(state.get('rooms',[]))}
         return {'ok':True}
     if name=='blueprint':
-        plan=save_blueprint(a.get('text'));state={**state,'layout':layout(state.get('rooms',[]))}
+        plan=save_blueprint(a.get('text'),a.get('keep') is True);state={**state,'layout':layout(state.get('rooms',[]))}
         return {'message':f"Blueprint loaded: {len(plan['rooms'])} rooms, {len(plan['speakers'])} speakers."}
     if name=='blueprintReset':
         if HOME.exists():HOME.replace(HOME.with_suffix('.json.bak'))
@@ -366,7 +453,7 @@ def action(a):
     if name=='playFile':return start_playback(a['id'],bool(a.get('video')))
     if name=='openVideo':
         identity=video_snapshot()['id']
-        row=next((r for r in rows if r['id']==identity),None)
+        row=track(identity)
         if not row:raise ValueError('Play a local video on Sonos first.')
         return video.open(row)
     if name=='nativeVideoStatus':
@@ -379,10 +466,14 @@ def action(a):
     d=leader();ip=d['ip']
     if name in ('play','pause','stop','next','previous'):
         # Local files form a predictable library playlist; Sonos services keep their own queue.
+        if name=='next' and config.get('queue'):
+            result=advance()
+            if result is not None:return result
         if name in ('next','previous') and state.get('currentId'):
-            index=next((i for i,r in enumerate(rows) if r['id']==state['currentId']),-1)
+            playlist=carols if state['currentId'] in musicbox.SONGS else rows
+            index=next((i for i,r in enumerate(playlist) if r['id']==state['currentId']),-1)
             if index<0:raise ValueError('Refresh your music library first.')
-            return start_playback(rows[(index+(1 if name=='next' else -1))%len(rows)]['id'])
+            return start_playback(playlist[(index+(1 if name=='next' else -1))%len(playlist)]['id'])
         args={'InstanceID':0}
         if name=='play':args['Speed']=1
         soap(ip,'AVTransport',name.capitalize(),**args)
@@ -452,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get('X-Playroom-Token',''),token)
     def do_GET(self):
         path=urllib.parse.urlparse(self.path)
-        if path.path in ('/','/app.js','/home.js','/style.css'):
+        if path.path in ('/','/index.html','/app.js','/home.js','/stage.js','/season.js','/arrange.js','/style.css'):
             p=Path(__file__).parent/'web'/({'/':'index.html'}.get(path.path,path.path[1:]))
             if not p.exists():self.send_error(404);return
             raw=p.read_bytes();self.send_response(200);self.send_header('Content-Type',{'html':'text/html','js':'application/javascript','css':'text/css','jpg':'image/jpeg'}[p.suffix[1:]])
@@ -471,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             if meta is None:self.send_json({'message':data,'route':route},202);return
             self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Cache-Control','no-store')
             self.send_header('X-Spectrum',json.dumps({**meta,'route':route}));self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
-        elif path.path=='/api/state':self.send_json({**state,'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots']})
+        elif path.path=='/api/state':self.send_json({**state,'queue':queue_rows(),'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots']})
         elif path.path=='/api/video':
             try:
                 snapshot=video_snapshot()
@@ -483,20 +574,24 @@ class Handler(BaseHTTPRequestHandler):
             q=urllib.parse.parse_qs(path.query).get('q',[''])[0]
             items=[library.public(r) for r in library.lexical(rows,q)[:100]]
             logging.info('library-search count=%s',len(items))
-            self.send_json({'items':items,'engine':'local'})
+            self.send_json({'items':items,'musicBox':musicbox.catalogue(),'engine':'local'})
         else:self.send_error(404)
     def do_POST(self):
         if not self.allowed():self.send_json({'error':'Not authorized.'},403);return
         try:
             n=int(self.headers.get('Content-Length',0))
-            if n>16384:raise ValueError('Request too large.')
+            if self.path!='/api/action':self.send_error(404);return
+            # A nested JSON string can expand to six bytes per character on the wire.
+            if not 0<n<=6_001_024:raise ValueError('Request too large.')
             a=json.loads(self.rfile.read(n))
+            if not isinstance(a,dict):raise ValueError('Expected an action.')
+            if n>16384 and (a.get('action')!='blueprint' or set(a)-{'action','text','keep'}
+                            or type(a.get('keep',False))!=bool or not isinstance(a.get('text'),str)):
+                raise ValueError('Request too large.')
             started=time.monotonic()
             operation=str(a.get('action','unknown'))
             if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-start operation=%s',operation)
-            if self.path=='/api/action':
-                with commands:result=action(a)
-            else:self.send_error(404);return
+            with commands:result=action(a)
             self.send_json(result)
             if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-done operation=%s seconds=%.3f engine=%s',operation,time.monotonic()-started,result.get('engine','local'))
         except (BrokenPipeError,ConnectionResetError):logging.warning('request-disconnected')

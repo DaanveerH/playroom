@@ -7,7 +7,10 @@ Click a room to play there, tune each speaker, and watch the music move through 
 
 - **Rooms you can click.** A 3D view of your home: tap a room (or one speaker of a stereo pair) and the music moves there without restarting.
 - **Sound that makes sense.** One profile for everything playing (Flat, Warm, Bass, Voice), then volume, bass and treble per room.
-- **A visualizer that is your room.** Sound spreads out from each speaker as small ASCII characters: kicks roll out as rings, highs sparkle near the speaker.
+- **A visualizer that is your room.** Sound spreads out from each speaker as small ASCII characters: kicks roll out as rings, highs sparkle near the speaker, and the light washes up the walls and furniture. Drag to look around.
+- **A map you can edit.** Drag furniture and speakers around your home in 3D, resize and turn them, and save.
+- **Up next.** Line up tracks; the next one starts by itself.
+- **Christmas, in time with the music.** From 1 December to 6 January a tree, fairy lights, snow and a built-in music box of carols appear. The string on the tree is a timeline: what you hear starts at the bottom and climbs. `xmas` in the header turns it off.
 - **Your own music.** Local files and sets, typo-tolerant search, silent synced video, and saving from a link with yt-dlp.
 - **No Sonos nearby?** It plays on this Mac instead, through whatever macOS is using (AirPods, headphones, the built-in speakers), and goes back to Sonos when it finds your speakers.
 - **Small and local.** Native macOS window, plain HTML/CSS/JS, Python standard library. No Electron, account, or cloud.
@@ -65,7 +68,14 @@ Downloads land in `~/Music/Play Room Downloads` and appear in your library. Only
 
 ![Rooms](docs/images/rooms.png)
 
-Click a room to play there; click again to stop. With stereo pairs, click one speaker to play only that one. The `[x]` buttons under the view do the same. **Set up rooms** is where you import your own blueprint (below), match Sonos rooms to rooms on the plan, and say which paired speaker is which.
+Click a room to play there; click again to stop. With stereo pairs, click one speaker to play only that one. The `[x]` buttons under the view do the same. Drag to look around, shift-drag to slide the map, pinch to zoom.
+
+**Settings** in the header opens **Map settings**:
+
+- **Edit map**: drag furniture, speakers and the tree. Add from the row of buttons; turn (R), resize, nudge (arrows), remove (Delete), undo (⌘Z), then **Save**.
+- **Keep this angle**: the view the map opens with.
+- **Room names**, which Sonos room is which, and which paired speaker is left or right.
+- **Blueprint file**: import, export, or go back to the starter layout.
 
 ### Sound
 
@@ -77,11 +87,11 @@ Pick a **profile** for everything that is playing, then fine-tune each room: vol
 
 ![Visual](docs/images/visual.png)
 
-Your rooms with the music moving through them. Each playing speaker sends out what you hear: colour is the part of the music, the character is how loud it is (`. , :` quiet, `; - = ~` building, `/ \ | -` strokes along a wave's crest), and the further from the speaker, the further back in time. Highs fade within a few feet; bass reaches the far wall, as in a real room.
+Your rooms with the music moving through them. Each playing speaker sends out what you hear: colour is the part of the music, the character is how loud it is (`. , :` quiet, `; - = ~` building, `/ \ | -` strokes along a wave's crest), and the further from the speaker, the further back in time. Highs fade within a few feet; bass reaches the far wall, as in a real room. The camera frames the rooms that are playing and drifts a little; **top**, **reset** and **fill window** (F, Esc to leave) are under the picture.
 
 ## Your home: blueprints
 
-Out of the box, Play Room draws a starter layout: one room per Sonos room. To draw your real home, write a small JSON blueprint (feet, x to the right, y down) and import it under **Rooms › Set up rooms**:
+Out of the box, Play Room draws a starter layout: one furnished room per Sonos room, which you can rearrange with **Edit map**. To draw your real home, write a small JSON blueprint (feet, x to the right, y down) and import it under **Map settings › Blueprint file**:
 
 ```json
 {
@@ -91,7 +101,7 @@ Out of the box, Play Room draws a starter layout: one room per Sonos room. To dr
   "speakers": [{"room": "living-room", "at": [8, 1.2], "height": 2.2, "stand": true},
                {"room": "bedroom", "at": [18, 7.6], "label": "left"},
                {"room": "bedroom", "at": [26, 7.6], "label": "right"}],
-  "boxes":    [{"at": [19, 9], "size": [6, 7], "height": 1.6, "tone": "bed"}]
+  "furniture": [{"kind": "sofa", "at": [3, 10], "turn": 270}, {"kind": "bed", "at": [22, 9]}]
 }
 ```
 

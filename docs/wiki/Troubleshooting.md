@@ -10,7 +10,9 @@
 
 **Video is slow.** AV1, VP9 and video taller than 1440 pixels get a one-time 1080p copy on first show. A 2.5-hour set takes about 20 minutes on an M1.
 
-**The Rooms tab shows boxes in a row.** That is the starter layout. Import a blueprint under Rooms › Set up rooms.
+**The Rooms tab shows rooms in a row.** That is the starter layout. Move things with **Edit map**, or import a blueprint under Settings › Blueprint file.
+
+**Christmas is in the way.** Click `xmas` in the header. The choice lasts for this winter.
 
 **Downloads fail.** Install or update yt-dlp: `brew install yt-dlp` or `brew upgrade yt-dlp`.
 
