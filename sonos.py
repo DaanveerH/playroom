@@ -1,4 +1,4 @@
-import urllib.request, urllib.error, urllib.parse, xml.etree.ElementTree as ET, socket, time, re
+import urllib.request, urllib.error, urllib.parse, xml.etree.ElementTree as ET, socket, time
 from xml.sax.saxutils import escape
 
 def soap(ip, service, action, timeout=4, **args):
@@ -30,7 +30,7 @@ def topology(ip):
     for group in root.iter('ZoneGroup'):
         for m in group.iter('ZoneGroupMember'):
             if m.get('Invisible')=='1':continue
-            device={'id':m.get('UUID'),'name':m.get('ZoneName'),'ip':urllib.parse.urlparse(m.get('Location')).hostname,'coordinator':group.get('Coordinator'),'satellites':len(list(m.iter('Satellite')))}
+            device={'id':m.get('UUID'),'name':m.get('ZoneName'),'ip':urllib.parse.urlparse(m.get('Location')).hostname,'coordinator':group.get('Coordinator')}
             pair=stereo_pair(m.get('ChannelMapSet'))
             if pair:device['pair']=pair
             devices.append(device)

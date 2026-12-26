@@ -8,7 +8,7 @@ for tool in ffmpeg ffprobe; do
   command -v $tool >/dev/null || { echo 'Install FFmpeg first: brew install ffmpeg'; exit 1; }
 done
 get(){ /usr/bin/python3 "$root/identity.py" "$1"; }
-name=$(get name); label=$(get label); original=$(get original)
+name=$(get name); label=$(get label); original=$(get original); port=$(get audio_port)
 "$root/build.sh"
 apps="$HOME/Applications"; app="$apps/$name.app"; new="$apps/.$name.new.app"; old="$apps/.$name.old.app"
 job="$HOME/Library/LaunchAgents/$label.plist"; domain="gui/$(id -u)"
@@ -24,11 +24,13 @@ stop_helper(){   # bootout returns before the helper is gone, so wait for it
   launchctl bootout "$domain/$1" 2>/dev/null || true
   for _ in {1..50}; do launchctl print "$domain/$1" >/dev/null 2>&1 || return 0; sleep .1; done
 }
-start_helper(){
-  for _ in {1..10}; do launchctl bootstrap "$domain" "$job" 2>/dev/null && return 0; sleep .5; done
+start_helper(){   # started means it answers, not only that launchd accepted it
+  for _ in {1..10}; do launchctl bootstrap "$domain" "$job" 2>/dev/null && break; sleep .5; done
+  for _ in {1..40}; do curl -s -o /dev/null -m 1 "http://127.0.0.1:$port/" && return 0; sleep .25; done
   return 1
 }
 quit "$name"; stop_helper "$label"
+[[ "$original" != 1 ]] || stop_helper io.github.daanveerh.roomtone.media   # it used the same port
 [[ ! -d "$app" ]] || mv "$app" "$old"
 mv "$new" "$app"
 if ! { /usr/bin/python3 "$root/install.py" "$app" --agent-only && start_helper; }; then

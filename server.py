@@ -1,6 +1,6 @@
 """Local, loopback-only Sonos control. Audio is served separately by media.py.
 With no Sonos on the network, this Mac is the speaker (local.py)."""
-import os,re,json,time,errno,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,urllib.request,hashlib,atexit,logging,signal,sys
+import re,json,time,errno,secrets,threading,socket,concurrent.futures,urllib.parse,urllib.request,hashlib,atexit,shutil,logging,signal,sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
@@ -10,7 +10,7 @@ import library,musicbox
 from video import NativeVideo
 import downloads
 import blueprint
-from identity import CONTROL_PORT,AUDIO_PORT
+from identity import APP,CONTROL_PORT,AUDIO_PORT
 import local
 from spectrum import Spectrum
 import spotify
@@ -18,10 +18,18 @@ STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
 DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None, 'queue':[]}
 FRESH=not CONFIG.exists() and not (STORE/'home.json').exists()   # a first run: show setup
-config={**DEFAULTS,**(json.loads(CONFIG.read_text()) if CONFIG.exists() else {})}
+def read_config():
+    """Saved settings over the defaults. A damaged file is set aside, so the app still opens."""
+    try:saved=json.loads(CONFIG.read_text())
+    except FileNotFoundError:saved={}
+    except ValueError:saved=None
+    if not isinstance(saved,dict):CONFIG.replace(CONFIG.with_suffix('.json.bad'));saved={}
+    return {**DEFAULTS,**saved}
+config=read_config()
 config.setdefault('setup','new' if FRESH else 'done')
-lock=threading.RLock();commands=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
+lock=threading.RLock();commands=threading.Lock();scans=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
 rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
+misses=0             # polls in a row that found no speaker
 preparation={'active':False}
 discovery='searching'   # searching, found, none, blocked (Local Network is off) or offline
 scanning=False          # the first look through the music folders
@@ -45,8 +53,7 @@ def set_queue(entries):
     save()
 
 def queue_action(name,a):
-    if scanning:raise ValueError('Still finding your music. Try again in a moment.')
-    entries=queue_rows()
+    entries=list(config.get('queue',[]))   # all of it: tracks on a drive that is not connected stay in line
     if name=='queueAdd':
         identity=a.get('id')
         if not isinstance(identity,str) or not track(identity):raise ValueError('Choose music in your library.')
@@ -64,7 +71,6 @@ def advance():
     """Start the head of up next. It leaves the list when it plays (play_file), so a failure loses nothing."""
     entries=queue_rows()
     if entries:return start_playback(entries[0]['id'],entry=entries[0]['key'])
-    if config.get('queue') and not scanning:set_queue([])
 
 def ran_out(before,after):
     # A playing local file reached its end, then the same transport reset to zero.
@@ -95,20 +101,23 @@ def video_snapshot():
 
 video=NativeVideo()
 
-def start_playback(identity,with_video=False,entry=None):
-    global preparation,transport_version
+def start_playback(identity,with_video=False,entry=None,resume=False):
+    global preparation,transport_version,spotify_plays
     row=track(identity)
     if not row:raise ValueError('This file is no longer in your library. Refresh music.')
     if with_video and not row.get('videoPath'):raise ValueError('This music has no video file.')
     library.need_ffmpeg()
     target=dict(leader())
     if not preparations.acquire(blocking=False):raise ValueError('Audio is already being prepared. Please wait for the progress below.')
-    transport_version+=1;asked=stop_version
+    transport_version+=1;spotify_plays+=1;asked=stop_version
+    at=config.get('resume',{}).get(identity,0) if resume else 0
     preparation={'active':True,'id':identity,'title':row['title'],'progress':0,'error':None}
     def work():
         global preparation
         try:
             play_file(identity,target,asked,entry)
+            if at and asked==stop_version:
+                with commands:soap(target['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(at))
             if with_video:video.open(row)
             preparation={**preparation,'active':False,'progress':100}
         except Cancelled:preparation={'active':False}
@@ -122,6 +131,7 @@ def save():
         tmp=CONFIG.with_suffix('.tmp');tmp.write_text(json.dumps(config,indent=2));tmp.replace(CONFIG)
 
 def remember_rooms():
+    if config.get('fallback'):return   # standing in for a speaker that went missing: not your choice
     profiles=config.setdefault('places',{})
     ids=[d['id'] for d in devices] or config['selected']
     if ids:
@@ -137,6 +147,7 @@ def use_household(found):
     profile=profiles.get(match,{})
     if not ids & set(profile.get('rooms',[])):profile={};match=None
     selected=[i for i in profile.get('selected',[]) if i in ids]
+    config['fallback']=bool(profile.get('selected')) and len(selected)<len(profile['selected'])
     if not selected:
         first=found[0]
         selected=[d['id'] for d in found if d['coordinator']==first['coordinator']]
@@ -154,7 +165,7 @@ def look_around():
     return found
 
 def refresh_devices(force=False):
-    global devices,last_discovery,discovery
+    global devices,last_discovery,discovery,misses
     with discovery_lock:
         candidates=list(config['known'])
         def probe(ips):
@@ -174,6 +185,9 @@ def refresh_devices(force=False):
             found=probe(candidates)
             if not found and time.monotonic()-last_discovery>8:
                 last_discovery=time.monotonic();found=probe(look_around())
+        misses=0 if found else misses+1
+        # One lost reply is not a lost home. Keep the rooms for a few tries before this Mac takes over.
+        if not found and not force and devices and not on_mac() and misses<4:return
         if found:discovery='found'
         else:
             # No Sonos here: this Mac plays. Sonos addresses are kept for the way home.
@@ -227,8 +241,6 @@ def poll():
             now=playing_now(pos,ip) if not current else {'title':'','artist':'','album':'','cover':''}
             title=current.get('title') or now['title'] or 'Choose something to play'
             from_spotify=pos.get('TrackURI','').startswith('x-sonos-spotify:')
-            selected=[r for r in room_states if r['id'] in config['selected']]
-            group_members=[r for r in room_states if r['coordinator']==d['id']]
             if grouped_at>started:time.sleep(.3);continue  # rooms changed while reading; read again
             if volume_set_at>started:
                 # A volume change landed while we were reading; keep it rather than snapping back.
@@ -236,8 +248,9 @@ def poll():
                 room_states=[{**r,**{k:newer[r['id']][k] for k in ('volume','side') if k in newer.get(r['id'],{})}} for r in room_states]
                 vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
             cover_url=now['cover']
-            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
             sample={**state,'transport':transport.get('CurrentTransportState'),'local':d.get('local'),'version':version,'empty':not route}
+            remember_place(sample)
             if ran_out(previous,sample):
                 with commands:
                     if version==transport_version and leader()['id']==d['id'] and not preparations.locked():
@@ -252,6 +265,19 @@ def poll():
                 except Exception:pass
         time.sleep(2)
 
+LONG=15*60   # tracks at least this long remember where you stopped
+place_saved=0.0
+def remember_place(s,now=False):
+    """Where you are in a long set, saved now and then, so it can be picked up later."""
+    global place_saved
+    identity=s.get('currentId')
+    if not identity or s.get('duration',0)<LONG or not (now or s.get('playing')):return
+    if not now and time.monotonic()-place_saved<15:return
+    place_saved=time.monotonic();places=config.setdefault('resume',{});places.pop(identity,None)
+    if 60<s['position']<s['duration']-60:places[identity]=int(s['position'])
+    while len(places)>200:places.pop(next(iter(places)))
+    save()
+
 def downloaded(files):
     """New downloads join the library right away."""
     global rows
@@ -264,24 +290,28 @@ spectra=Spectrum()
 music=spotify.Spotify(STORE/'spotify')
 spotify_plays=0   # so an older choice stops adding songs once you choose something else
 
-def play_spotify(uri):
+def play_spotify(uri,uris=None):
     """Play a Spotify song, album, playlist or your Liked Songs in the rooms you chose.
-    Sonos streams it through the account linked in the Sonos app; failing that, through Spotify Connect."""
-    global spotify_plays
-    if uri!=spotify.LIKED:spotify.parse_uri(uri)
-    d=leader();name=d['name'];spotify_plays+=1
+    Sonos streams it through the account linked in the Sonos app; failing that, through Spotify Connect.
+    `uris` are the songs behind Liked Songs, looked up beforehand because that can take a while."""
+    global spotify_plays,transport_version,stop_version
+    if uri!=spotify.LIKED:spotify.parse_uri(uri);uris=[uri]
+    if not uris:raise ValueError('Choose a Spotify song, album or playlist.')
+    d=leader();name=d['name']
+    spotify_plays+=1;transport_version+=1;stop_version+=1   # a file still being prepared, or up next, must not take over
     if d.get('local'):
         mac.playing=False;mac.tune_out();music.play_here(uri,0 if mac.muted else mac.volume);mac.tune_in(music)
+        threading.Thread(target=confirm_here,args=(spotify_plays,stop_version),daemon=True).start()
         return {'message':'Playing on this Mac from Spotify.'}
-    uris=music.liked() if uri==spotify.LIKED else [uri];failure=None
-    known=config.get('spotifyService')
+    failure=None;known=config.get('spotifyService')
     for service in ([known] if known else [])+[s for s in (2311,3079) if s!=known]:   # Spotify's number differs by region
-        try:first=enqueue(d,uris[0],service)
+        try:
+            # Added after what was already in the Sonos queue, and played from there: nothing of yours is cleared.
+            first=enqueue(d,uris[0],service)
+            soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI='x-rincon-queue:'+d['id']+'#0',CurrentURIMetaData='')
+            soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='TRACK_NR',Target=first)
+            soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
         except RuntimeError as e:failure=e;continue
-        # Added after what was already in the Sonos queue, and played from there: nothing of yours is cleared.
-        soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI='x-rincon-queue:'+d['id']+'#0',CurrentURIMetaData='')
-        soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='TRACK_NR',Target=first)
-        soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
         config['spotifyService']=service;save()
         if uris[1:]:threading.Thread(target=enqueue_rest,args=(d,uris[1:],service,spotify_plays),daemon=True).start()
         return {'message':'Playing on '+name+' from Spotify.'}
@@ -289,6 +319,14 @@ def play_spotify(uri):
     except (spotify.SpotifyError,OSError):seen=False
     if seen:return {'message':'Playing on '+name+' from Spotify.'}
     raise RuntimeError(f'{name} could not play this. In the Sonos app, add Spotify under Settings › Services, then try again.') from failure
+
+def confirm_here(play,stops):
+    """Spotify may accept a song and then refuse the sound. Say so, unless you have moved on or paused."""
+    global preparation
+    current=lambda:(spotify_plays,stop_version)==(play,stops) and mac.radio is music
+    if music.started(current) or not current():return
+    with commands:
+        if current():mac.tune_out();mac.playing=False;preparation={'active':False,'error':spotify.REFUSED}
 
 def enqueue(d,uri,service):
     enqueued,metadata=spotify.queue_metadata(uri,service)
@@ -302,6 +340,9 @@ def enqueue_rest(d,uris,service,mine):
         except Exception as e:logging.info('Spotify queue stopped: %s',type(e).__name__);return
 
 COVER_LIMIT=5_000_000
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args):return None   # a speaker names the cover; it may not send us somewhere else
+NO_REDIRECTS=urllib.request.build_opener(NoRedirect)
 def playing_now(pos,ip):
     """Title, artist, album and cover from what a speaker says it is playing."""
     from xml.etree import ElementTree as E
@@ -314,7 +355,7 @@ def playing_now(pos,ip):
 def cover():
     """The cover of what is playing. The page may only ask for the current one, never for an address."""
     if not cover_url:return None
-    with urllib.request.urlopen(cover_url,timeout=6) as r:
+    with NO_REDIRECTS.open(cover_url,timeout=6) as r:
         kind=r.headers.get_content_type();data=r.read(COVER_LIMIT+1)
     if kind not in ('image/jpeg','image/png','image/webp','image/gif') or len(data)>COVER_LIMIT:return None
     return kind,data
@@ -381,12 +422,12 @@ def group(ids):
     for d in list(devices):
         if d['id'] not in ids and d['id']!=coord['id'] and d['coordinator']==coord['id']:
             soap(d['ip'],'AVTransport','BecomeCoordinatorOfStandaloneGroup',InstanceID=0)
-    config['selected']=list(ids);config['leader']=coord['id'];remember_rooms();save()
+    config['selected']=list(ids);config['leader']=coord['id'];config['fallback']=False;remember_rooms();save()
     done=lambda:all(d['coordinator']==coord['id'] for d in devices if d['id'] in ids) and not any(d['coordinator']==coord['id'] for d in devices if d['id'] not in ids)
     if not settle(done,5):raise RuntimeError('Your speakers are still switching rooms. Give them a moment, then try again.')
     names=[d['name'] for d in devices if d['id'] in ids]
     fresh={d['id']:d['coordinator'] for d in devices}
-    state={**state,'leader':coord['id'],'selected':list(ids),'groupNames':names,'groupCount':len(names),'rooms':[{**r,'coordinator':fresh.get(r['id'],r.get('coordinator'))} for r in state.get('rooms',[])]};grouped_at=time.time()
+    state={**state,'leader':coord['id'],'selected':list(ids),'rooms':[{**r,'coordinator':fresh.get(r['id'],r.get('coordinator'))} for r in state.get('rooms',[])]};grouped_at=time.time()
     return {'message':'Playing in '+(' + '.join(names) if len(names)<3 else str(len(names))+' rooms')+'.'}
 
 def set_side(identity,side):
@@ -448,6 +489,7 @@ def layout(rooms):
 def draw_home(rooms):
     """Setup: a map from room names, types and rough sizes, with each Sonos room matched to its place."""
     known={d['id'] for d in devices};plan=blueprint.compose(rooms)
+    if HOME.exists():shutil.copy2(HOME,HOME.with_suffix('.json.bak'))
     matches={r['sonos']:{'place':p['id'],'first':'left'} for r,p in zip(rooms,plan['rooms']) if r.get('sonos') in known}
     before=config.get('layout');config['layout']=matches
     try:save_blueprint(json.dumps(plan),keep=True)
@@ -459,7 +501,9 @@ def draw_home(rooms):
 
 def edit_rooms(a):
     """Resize, add or remove a room on the map. What plays where stays as it was."""
-    plan={k:v for k,v in load_home().items() if k not in ('automatic','error')}
+    home=load_home()
+    if home.get('error'):raise ValueError(home['error']+' Fix the file, or go back to the starter layout, before changing rooms.')
+    plan={k:v for k,v in home.items() if k!='automatic'}
     if not plan.get('rooms'):raise ValueError('Your rooms are not ready yet.')
     save_blueprint(json.dumps(blueprint.edit(plan,a)),keep=True)
 
@@ -478,6 +522,7 @@ def begin(row,route,target,asked,entry):
     soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
     config['current']=library.public(row);config['route']=route
     if entry:config['queue']=[q for q in config['queue'] if q['key']!=entry]
+    config['history']=[i for i in config.get('history',[]) if i!=row['id']][-19:]+[row['id']]
     save()
     return d
 
@@ -507,139 +552,206 @@ def play_file(identity,target=None,asked=None,entry=None):
         return {'message':'Playing '+row['title']}
     finally:busy=''
 
+# ---- what the page can ask for: one function per action. `a` is the request, `d` the leading speaker.
+def relayout():
+    global state
+    state={**state,'layout':layout(state.get('rooms',[]))}
+
+def rescan(change=None):
+    global rows,busy
+    with scans:
+        busy='Finding your music…'
+        try:
+            if change:change()
+            rows=library.scan(list(config['roots']));return {'count':len(rows)}
+        finally:busy=''
+
+def add_folder(a):
+    p=Path(a['path']).expanduser().resolve()
+    if not p.is_dir():raise ValueError('Choose a folder that exists.')
+    def add():
+        if str(p) not in config['roots']:config['roots'].append(str(p));save()
+    return rescan(add)
+
+def remove_folder(a):
+    """Stop looking in a folder. The files in it are never touched."""
+    if a.get('path') not in config['roots']:raise ValueError('That folder is no longer on the list.')
+    def remove():config['roots']=[r for r in config['roots'] if r!=a['path']];save()
+    return rescan(remove)
+
+def reconnect(a):
+    refresh_devices(force=True)
+    if on_mac():
+        return {'message':{'blocked':APP['name']+' may not have Local Network access. Playing through this Mac.','offline':'This Mac is not on a network. Playing through this Mac.'}.get(discovery,'No Sonos found. Playing through this Mac.')}
+    return {'message':f"Found {len(devices)} Sonos room{'' if len(devices)==1 else 's'}."}
+
+def spotify_disconnect(a):
+    if mac.radio:mac.tune_out()
+    music.disconnect();return {'ok':True} if a.get('quiet') else {'message':'Spotify disconnected.'}
+
+def place(a):
+    entry=config.setdefault('layout',{}).setdefault(a['id'],{})
+    if a.get('place') is not None:entry['place']=str(a['place'])
+    first=a.get('first',a.get('window'))
+    if first in ('left','right'):entry.pop('window',None);entry['first']=first
+    save();relayout()
+
+def import_blueprint(a):
+    plan=save_blueprint(a.get('text'),a.get('keep') is True);relayout()
+    return {'message':f"Blueprint loaded: {len(plan['rooms'])} rooms, {len(plan['speakers'])} speakers."}
+
+def reset_blueprint(a):
+    if HOME.exists():HOME.replace(HOME.with_suffix('.json.bak'))
+    config.pop('layout',None);save();relayout()
+    return {'message':'Using the starter layout. Your old blueprint was kept as home.json.bak.'}
+
+def draw(a):
+    plan=draw_home(a.get('rooms'));relayout();return {'ok':True,'rooms':len(plan['rooms'])}
+
+def edit_room(a):edit_rooms(a);relayout()
+
+def set_setup(a):
+    if a.get('value') not in ('new','done'):raise ValueError('Unknown setup step.')
+    config['setup']=a['value'];save()
+
+def choose_rooms(a):
+    with discovery_lock:return group(a['ids'])
+
+def video_status(a):
+    video.status={k:v for k,v in a.items() if k in ('active','visible','ready','id','message','muted','volume','position','rate','loads','sampled','enabledAudioTracks','showMilliseconds','frameMilliseconds')}
+
+def set_video_offset(a):config['videoOffset']=max(-5,min(5,float(a['value'])));save()
+
+def forget_place(a):config.get('resume',{}).pop(a.get('id'),None);save()
+
+def clear_copies(a):return {'message':'Cleared '+size_text(clear_cache())+'. Music is prepared again when you play it.'}
+
+def simple(a,d):
+    """Play, pause and stop, as the speaker knows them."""
+    args={'InstanceID':0}
+    if a['action']=='play':args['Speed']=1
+    soap(d['ip'],'AVTransport',a['action'].capitalize(),**args)
+    if a['action']!='play' and state.get('currentId') and state.get('playing'):
+        moved=time.time()-state.get('updated',time.time())
+        remember_place({**state,'position':state.get('position',0)+max(0,min(10,moved))},now=True)
+
+def skip(a,d):
+    # Local files form a predictable library playlist; Sonos services keep their own queue.
+    name=a['action'];current=state.get('currentId')
+    if name=='next' and config.get('queue'):
+        result=advance()
+        if result is not None:return result
+    if name=='previous' and current and state.get('position',0)>5:
+        soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(0));return   # back to the start first
+    if current:
+        playlist=carols if current in musicbox.SONGS else rows
+        index=next((i for i,r in enumerate(playlist) if r['id']==current),-1)
+        if index<0:raise ValueError('Refresh your music library first.')
+        return start_playback(playlist[(index+(1 if name=='next' else -1))%len(playlist)]['id'])
+    soap(d['ip'],'AVTransport',name.capitalize(),InstanceID=0)
+
+def set_volume(a,d):
+    global state,volume_set_at
+    value=max(0,min(100,int(a['value'])))
+    if a.get('id'):
+        room=by_id(a['id'])
+        if not room:raise ValueError('Speaker unavailable.')
+        soap(room['ip'],'RenderingControl','SetVolume',InstanceID=0,Channel='Master',DesiredVolume=value)
+        # Reflect the change now instead of after the next poll, so the UI doesn't snap back.
+        state={**state,'rooms':[{**r,'volume':value} if r['id']==room['id'] else r for r in state.get('rooms',[])]}
+    else:
+        soap(d['ip'],'GroupRenderingControl','SnapshotGroupVolume',InstanceID=0)
+        soap(d['ip'],'GroupRenderingControl','SetGroupVolume',InstanceID=0,DesiredVolume=value)
+        state={**state,'volume':value}
+    volume_set_at=time.time()
+
+def set_mute(a,d):soap(d['ip'],'GroupRenderingControl','SetGroupMute',InstanceID=0,DesiredMute=int(bool(a['value'])))
+
+def seek(a,d):
+    pos=soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0);duration=seconds(pos.get('TrackDuration'))
+    if not duration:raise ValueError('This stream cannot seek. Choose a local music file.')
+    soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(max(0,min(duration-1,int(a['seconds'])))))
+
+def add_bookmark(a,d):
+    identity=state.get('currentId')
+    if not identity:raise ValueError('Play a local file to save a moment.')
+    pos=seconds(soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)['RelTime'])
+    config['bookmarks'].setdefault(identity,[]).append({'time':pos,'name':str(a.get('name') or timestamp(pos))[:60]});save()
+
+def remove_bookmark(a,d):
+    identity=state.get('currentId')
+    config['bookmarks'][identity]=[m for m in config['bookmarks'].get(identity,[]) if m['time']!=a['time']];save()
+
+def tune(a,d):
+    target=by_id(a['id'])
+    if not target:raise ValueError('Speaker unavailable.')
+    field=a['field'];value=a['value'];ip=target['ip']
+    if field in ('bass','treble'):soap(ip,'RenderingControl','Set'+field.capitalize(),InstanceID=0,**{'Desired'+field.capitalize():max(-10,min(10,int(value)))})
+    elif field=='loudness':soap(ip,'RenderingControl','SetLoudness',InstanceID=0,Channel='Master',DesiredLoudness=int(bool(value)))
+    elif field=='trueplay':
+        if soap(ip,'RenderingControl','GetRoomCalibrationStatus',InstanceID=0)['RoomCalibrationAvailable']!='1':raise ValueError('Set up Trueplay in the Sonos phone app first.')
+        soap(ip,'RenderingControl','SetRoomCalibrationStatus',InstanceID=0,RoomCalibrationEnabled=int(bool(value)))
+    else:raise ValueError('Unknown sound control.')
+
+PRESETS={'balanced':(0,0,True),'warm':(2,-1,True),'bass':(8,1,True),'voice':(-2,2,False)}
+def preset(a,d):
+    if a['preset'] not in PRESETS:raise ValueError('Unknown preset.')
+    bass,treble,loud=PRESETS[a['preset']];failures=[]
+    for r in devices:
+        if r['id'] not in config['selected']:continue
+        try:
+            soap(r['ip'],'RenderingControl','SetBass',InstanceID=0,DesiredBass=bass)
+            soap(r['ip'],'RenderingControl','SetTreble',InstanceID=0,DesiredTreble=treble)
+            soap(r['ip'],'RenderingControl','SetLoudness',InstanceID=0,Channel='Master',DesiredLoudness=int(loud))
+        except Exception:failures.append(r['name'])
+    if failures:raise RuntimeError('Some speakers did not update: '+', '.join(failures))
+
+ACTIONS={   # these work without a speaker
+    **{name:(lambda a:queue_action(a['action'],a)) for name in ('queueAdd','queueRemove','queueClear','queuePlay')},
+    'scan':lambda a:rescan(),'folder':add_folder,'folderRemove':remove_folder,'clearCopies':clear_copies,
+    'download':lambda a:downloader.start({k:a[k] for k in ('url','kind','fmt','quality','size','playlist') if k in a}),'cancelDownload':lambda a:downloader.cancel(),
+    'reconnect':reconnect,'group':choose_rooms,'side':lambda a:set_side(a['id'],a.get('side')),'place':place,
+    'blueprint':import_blueprint,'blueprintReset':reset_blueprint,'drawHome':draw,'editRoom':edit_room,'setup':set_setup,
+    'playFile':lambda a:start_playback(a['id'],bool(a.get('video')),resume=a.get('resume') is True),'forgetPlace':forget_place,
+    'spotifyLogin':lambda a:music.start(),'spotifyDisconnect':spotify_disconnect,'spotifyPlay':lambda a:play_spotify(a.get('uri'),a.get('uris')),
+    'nativeVideoStatus':video_status,'videoOffset':set_video_offset,'localAudio':lambda a:mac.tick(a,on_mac())}
+SPEAKER={'play':simple,'pause':simple,'stop':simple,'next':skip,'previous':skip,'volume':set_volume,'mute':set_mute,'seek':seek,
+    'bookmark':add_bookmark,'removeBookmark':remove_bookmark,'tune':tune,'preset':preset}
+UNHURRIED=('scan','folder','folderRemove','clearCopies','reconnect','spotifyLogin','spotifyDisconnect')   # may take seconds, and command no playback: they must not hold up pause
+
 def action(a):
-    global rows,busy,state,volume_set_at,transport_version,stop_version
-    name=a['action']
-    if name in ('queueAdd','queueRemove','queueClear','queuePlay'):return queue_action(name,a)
+    global transport_version,stop_version
+    name=a.get('action')
     if name in ('pause','stop','play','seek','group','reconnect'):transport_version+=1
     if name in ('pause','stop'):stop_version+=1
-    if name=='scan':
-        busy='Finding your music…'
-        try:rows=library.scan(config['roots']);return {'count':len(rows)}
-        finally:busy=''
-    if name=='folder':
-        p=Path(a['path']).expanduser().resolve()
-        if not p.is_dir():raise ValueError('Choose a folder that exists.')
-        if str(p) not in config['roots']:config['roots'].append(str(p));save()
-        rows=library.scan(config['roots']);return {'count':len(rows)}
-    if name=='reconnect':
-        refresh_devices(force=True)
-        if on_mac():
-            return {'message':{'blocked':'Play Room may not have Local Network access. Playing through this Mac.','offline':'This Mac is not on a network. Playing through this Mac.'}.get(discovery,'No Sonos found. Playing through this Mac.')}
-        return {'message':f"Found {len(devices)} Sonos room{'' if len(devices)==1 else 's'}."}
-    if name=='download':
-        return downloader.start({k:a[k] for k in ('url','kind','fmt','quality','size','playlist') if k in a})
-    if name=='cancelDownload':return downloader.cancel()
-    if name=='side':return set_side(a['id'],a.get('side'))
-    if name=='place':
-        entry=config.setdefault('layout',{}).setdefault(a['id'],{})
-        if a.get('place') is not None:entry['place']=str(a['place'])
-        first=a.get('first',a.get('window'))
-        if first in ('left','right'):entry.pop('window',None);entry['first']=first
-        save();state={**state,'layout':layout(state.get('rooms',[]))}
-        return {'ok':True}
-    if name=='blueprint':
-        plan=save_blueprint(a.get('text'),a.get('keep') is True);state={**state,'layout':layout(state.get('rooms',[]))}
-        return {'message':f"Blueprint loaded: {len(plan['rooms'])} rooms, {len(plan['speakers'])} speakers."}
-    if name=='blueprintReset':
-        if HOME.exists():HOME.replace(HOME.with_suffix('.json.bak'))
-        config.pop('layout',None);save();state={**state,'layout':layout(state.get('rooms',[]))}
-        return {'message':'Using the starter layout. Your old blueprint was kept as home.json.bak.'}
-    if name=='setup':
-        if a.get('value') not in ('new','done'):raise ValueError('Unknown setup step.')
-        config['setup']=a['value'];save();return {'ok':True}
-    if name=='drawHome':
-        plan=draw_home(a.get('rooms'));state={**state,'layout':layout(state.get('rooms',[]))}
-        return {'ok':True,'rooms':len(plan['rooms'])}
-    if name=='editRoom':
-        edit_rooms(a);state={**state,'layout':layout(state.get('rooms',[]))}
-        return {'ok':True}
-    if name=='group':
-        with discovery_lock:return group(a['ids'])
-    if name=='playFile':return start_playback(a['id'],bool(a.get('video')))
-    if name=='spotifyLogin':music.start();return {'ok':True}   # the sign-in link appears in the state
-    if name=='spotifyDisconnect':
-        if mac.radio:mac.tune_out()
-        music.disconnect();return {'ok':True} if a.get('quiet') else {'message':'Spotify disconnected.'}
-    if name=='spotifyPlay':return play_spotify(a.get('uri'))
-    if name=='openVideo':
-        identity=video_snapshot()['id']
-        row=track(identity)
-        if not row:raise ValueError('Play a local video on Sonos first.')
-        return video.open(row)
-    if name=='nativeVideoStatus':
-        video.status={k:v for k,v in a.items() if k in ('active','visible','ready','id','message','muted','volume','position','rate','loads','sampled','enabledAudioTracks','showMilliseconds','frameMilliseconds')}
-        return {'ok':True}
-    if name=='localAudio':return mac.tick(a,on_mac())
-    if name=='videoOffset':
-        config['videoOffset']=max(-5,min(5,float(a['value'])));save()
-        return {'ok':True}
-    d=leader();ip=d['ip']
-    if name in ('play','pause','stop','next','previous'):
-        # Local files form a predictable library playlist; Sonos services keep their own queue.
-        if name=='next' and config.get('queue'):
-            result=advance()
-            if result is not None:return result
-        if name in ('next','previous') and state.get('currentId'):
-            playlist=carols if state['currentId'] in musicbox.SONGS else rows
-            index=next((i for i,r in enumerate(playlist) if r['id']==state['currentId']),-1)
-            if index<0:raise ValueError('Refresh your music library first.')
-            return start_playback(playlist[(index+(1 if name=='next' else -1))%len(playlist)]['id'])
-        args={'InstanceID':0}
-        if name=='play':args['Speed']=1
-        soap(ip,'AVTransport',name.capitalize(),**args)
-    elif name=='volume':
-        value=max(0,min(100,int(a['value'])))
-        if a.get('id'):
-            room=next((r for r in devices if r['id']==a['id']),None)
-            if not room:raise ValueError('Speaker unavailable.')
-            soap(room['ip'],'RenderingControl','SetVolume',InstanceID=0,Channel='Master',DesiredVolume=value)
-            # Reflect the change now instead of after the next poll, so the UI doesn't snap back.
-            state={**state,'rooms':[{**r,'volume':value} if r['id']==room['id'] else r for r in state.get('rooms',[])]};volume_set_at=time.time()
-        else:
-            soap(ip,'GroupRenderingControl','SnapshotGroupVolume',InstanceID=0)
-            soap(ip,'GroupRenderingControl','SetGroupVolume',InstanceID=0,DesiredVolume=value)
-            state={**state,'volume':value};volume_set_at=time.time()
-    elif name=='mute':soap(ip,'GroupRenderingControl','SetGroupMute',InstanceID=0,DesiredMute=int(bool(a['value'])))
-    elif name=='seek':
-        pos=soap(ip,'AVTransport','GetPositionInfo',InstanceID=0);duration=seconds(pos.get('TrackDuration'))
-        if not duration:raise ValueError('This stream cannot seek. Choose a local music file.')
-        target=max(0,min(duration-1,int(a['seconds'])))
-        soap(ip,'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(target))
-    elif name=='bookmark':
-        identity=state.get('currentId')
-        if not identity:raise ValueError('Play a local file to save a moment.')
-        pos=seconds(soap(ip,'AVTransport','GetPositionInfo',InstanceID=0)['RelTime'])
-        marks=config['bookmarks'].setdefault(identity,[])
-        marks.append({'time':pos,'name':str(a.get('name') or timestamp(pos))[:60]});save()
-    elif name=='removeBookmark':
-        marks=config['bookmarks'].get(state.get('currentId'),[])
-        config['bookmarks'][state.get('currentId')]=[m for m in marks if m['time']!=a['time']];save()
-    elif name=='tune':
-        target=next((r for r in devices if r['id']==a['id']),None)
-        if not target:raise ValueError('Speaker unavailable.')
-        field=a['field'];value=a['value'];rip=target['ip']
-        if field in ('bass','treble'):soap(rip,'RenderingControl','Set'+field.capitalize(),InstanceID=0,**{'Desired'+field.capitalize():max(-10,min(10,int(value)))})
-        elif field=='loudness':soap(rip,'RenderingControl','SetLoudness',InstanceID=0,Channel='Master',DesiredLoudness=int(bool(value)))
-        elif field=='trueplay':
-            available=soap(rip,'RenderingControl','GetRoomCalibrationStatus',InstanceID=0)['RoomCalibrationAvailable']=='1'
-            if not available:raise ValueError('Set up Trueplay in the Sonos phone app first.')
-            soap(rip,'RenderingControl','SetRoomCalibrationStatus',InstanceID=0,RoomCalibrationEnabled=int(bool(value)))
-        else:raise ValueError('Unknown sound control.')
-    elif name=='preset':
-        presets={'balanced':(0,0,True),'warm':(2,-1,True),'bass':(8,1,True),'voice':(-2,2,False)}
-        if a['preset'] not in presets:raise ValueError('Unknown preset.')
-        bass,treble,loud=presets[a['preset']];failures=[]
-        for r in devices:
-            if r['id'] not in config['selected']:continue
-            try:
-                soap(r['ip'],'RenderingControl','SetBass',InstanceID=0,DesiredBass=bass)
-                soap(r['ip'],'RenderingControl','SetTreble',InstanceID=0,DesiredTreble=treble)
-                soap(r['ip'],'RenderingControl','SetLoudness',InstanceID=0,Channel='Master',DesiredLoudness=int(loud))
-            except Exception:failures.append(r['name'])
-        if failures:raise RuntimeError('Some speakers did not update: '+', '.join(failures))
+    if name in ACTIONS:result=ACTIONS[name](a)
+    elif name in SPEAKER:result=SPEAKER[name](a,leader())
     else:raise ValueError('Unknown control.')
-    return {'ok':True}
+    return result if result is not None else {'ok':True}
+
+def perform(a):
+    """Run one request. Only things that command the speakers wait for each other."""
+    if a.get('action') in UNHURRIED:return action(a)
+    if a.get('action')=='spotifyPlay':a['uris']=music.liked() if a.get('uri')==spotify.LIKED else None
+    with commands:return action(a)
+
+# ---- prepared copies: made from your files, safe to delete, quick to find again
+CACHES=('audio','video','spectrum','musicbox')
+def cache_files():
+    """Every prepared copy that is not in use right now."""
+    playing=Path(config.get('route') or '-').stem;shown=str((video.status or {}).get('path') or '')
+    for name in CACHES:
+        for f in (STORE/name).glob('*'):
+            if f.is_file() and f.stem.split('.')[0]!=playing.split('.')[0] and '.partial' not in f.name and str(f)!=shown:yield f
+def cache_size():return sum(f.stat().st_size for f in cache_files())
+def clear_cache():
+    if preparations.locked() or (video.status or {}).get('active'):raise ValueError('Wait until the music or video being prepared is ready, or hide the video first.')
+    total=0
+    for f in list(cache_files()):
+        try:size=f.stat().st_size;f.unlink();total+=size
+        except OSError:pass
+    return total
+def size_text(n):return f'{n/1e9:.1f} GB' if n>=1e9 else f'{round(n/1e6)} MB'
 
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 
@@ -649,7 +761,16 @@ def setup_state():
 
 HOSTS=(f'127.0.0.1:{CONTROL_PORT}',f'localhost:{CONTROL_PORT}')
 
+# The page's files, listed once at the start. A request only ever picks from this list.
+WEB=Path(__file__).resolve().parent/'web';TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8'}
+PAGES={'/'+p.name:p for p in WEB.iterdir() if p.suffix in TYPES} if WEB.is_dir() else {}
+if '/index.html' in PAGES:PAGES['/']=PAGES['/index.html']
+
 class Handler(BaseHTTPRequestHandler):
+    def send_raw(self,raw,kind,headers=None):
+        self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store')
+        for k,v in (headers or {}).items():self.send_header(k,v)
+        self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
     def log_message(self,*args):pass
     def send_json(self,data,status=200):
         raw=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
@@ -660,12 +781,9 @@ class Handler(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get('X-Playroom-Token',''),token)
     def do_GET(self):
         path=urllib.parse.urlparse(self.path)
-        if path.path in ('/','/index.html','/app.js','/home.js','/stage.js','/season.js','/arrange.js','/setup.js','/style.css'):
-            p=Path(__file__).parent/'web'/({'/':'index.html'}.get(path.path,path.path[1:]))
-            if not p.exists():self.send_error(404);return
-            raw=p.read_bytes();self.send_response(200);self.send_header('Content-Type',{'html':'text/html','js':'application/javascript','css':'text/css','jpg':'image/jpeg'}[p.suffix[1:]])
-            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; frame-ancestors 'none'")
-            self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
+        page=PAGES.get(path.path)
+        if page:
+            self.send_raw(page.read_bytes(),TYPES[page.suffix],{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; frame-ancestors 'none'"});return
         if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
         if path.path=='/api/spotify/search':
             q=urllib.parse.parse_qs(path.query).get('q',[''])[0]
@@ -676,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
             try:found=cover()
             except Exception:found=None
             if not found:self.send_error(404);return
-            self.send_response(200);self.send_header('Content-Type',found[0]);self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(found[1])));self.end_headers();self.wfile.write(found[1]);return
+            self.send_raw(found[1],found[0],{'X-Content-Type-Options':'nosniff'});return
         if path.path=='/api/home':self.send_json(load_home())
         elif path.path=='/api/spectrum':
             # The frequency map of what is playing now, for the player's visualizer.
@@ -687,9 +805,9 @@ class Handler(BaseHTTPRequestHandler):
             if not key or not audio:self.send_json({'message':'Nothing to show yet.'},404);return
             meta,data=spectra.get(key,audio)
             if meta is None:self.send_json({'message':data,'route':route},202);return
-            self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Cache-Control','no-store')
-            self.send_header('X-Spectrum',json.dumps({**meta,'route':route}));self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
-        elif path.path=='/api/state':self.send_json({**state,'queue':queue_rows(),'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots'],'spotify':music.status(),**setup_state()})
+            self.send_raw(data,'application/octet-stream',{'X-Spectrum':json.dumps({**meta,'route':route})})
+        elif path.path=='/api/state':self.send_json({**state,'queue':queue_rows(),'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots'],'app':{'name':APP['name'],'version':APP['version']},'spotify':music.status(),**setup_state()})
+        elif path.path=='/api/storage':self.send_json({'copies':size_text(cache_size())})
         elif path.path=='/api/video':
             try:
                 snapshot=video_snapshot()
@@ -699,9 +817,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:self.send_json({'error':'Waiting for Sonos…'},503)
         elif path.path=='/api/library':
             q=urllib.parse.parse_qs(path.query).get('q',[''])[0]
-            items=[library.public(r) for r in library.lexical(rows,q)[:100]]
+            places=config.get('resume',{});show=lambda r:{**library.public(r),'resume':places.get(r['id'],0)}
+            items=[show(r) for r in library.lexical(rows,q)[:100]]
+            recent=[] if q.strip() else [show(r) for r in (next((x for x in rows if x['id']==i),None) for i in reversed(config.get('history',[]))) if r][:5]
             logging.info('library-search count=%s',len(items))
-            self.send_json({'items':items,'musicBox':musicbox.catalogue(),'engine':'local'})
+            self.send_json({'items':items,'recent':recent,'musicBox':musicbox.catalogue()})
         else:self.send_error(404)
     def do_POST(self):
         if not self.allowed():self.send_json({'error':'Not authorized.'},403);return
@@ -718,15 +838,15 @@ class Handler(BaseHTTPRequestHandler):
             started=time.monotonic()
             operation=str(a.get('action','unknown'))
             if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-start operation=%s',operation)
-            with commands:result=action(a)
-            self.send_json(result)
-            if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-done operation=%s seconds=%.3f engine=%s',operation,time.monotonic()-started,result.get('engine','local'))
+            result=perform(a);self.send_json(result)
+            if operation not in ('nativeVideoStatus','localAudio'):logging.info('request-done operation=%s seconds=%.3f',operation,time.monotonic()-started)
         except (BrokenPipeError,ConnectionResetError):logging.warning('request-disconnected')
         except Exception as e:
             logging.warning('request-error type=%s',type(e).__name__)
             self.send_json({'error':str(e)},400)
 
-if __name__=='__main__':
+def main():
+    global rows,scanning
     def shutdown(signum,frame):
         sys.exit(0)
     signal.signal(signal.SIGTERM,shutdown)
@@ -742,3 +862,5 @@ if __name__=='__main__':
     atexit.register(music.stop);music.resume()
     threading.Thread(target=poll,daemon=True).start()
     http.serve_forever()
+
+if __name__=='__main__':main()
