@@ -25,7 +25,12 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `spectrum.py` | A one-time frequency map of each prepared track for the visualizers. |
 | `blueprint.py` | Checks blueprints and builds the starter layout. |
 | `downloads.py` | yt-dlp downloads, one at a time, with progress and cancel. |
-| `web/` | The interface: `index.html`, `style.css`, `app.js` (state, tabs, controls, spectrum), `home.js` (the 3D rooms and waves). |
+| `musicbox.py` | Six carols, synthesised on first play. |
+| `web/index.html`, `style.css`, `app.js` | The interface: state, tabs, controls, spectrum, up next. |
+| `web/home.js` | The 3D home: plan, furniture, camera, picking, names. One view shared by the Rooms and Visual tabs. |
+| `web/stage.js` | Draws it with WebGL2: walls, floor, characters, light, glow. |
+| `web/season.js` | Where the tree, lights, banner, snow and sleigh go, and when it is Christmas. |
+| `web/arrange.js` | The map editor. Works on a copy of the plan until you save. |
 
 ## A click, end to end
 

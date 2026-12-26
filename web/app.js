@@ -55,9 +55,12 @@ function nudgeVolume(delta){const value=Math.max(0,Math.min(100,(state.volume||0
 
 // ---- tabs
 function tab(name){
+  if(name!=='speakers'&&arranger.active){if(arranger.dirty){notice('Save or cancel your map changes first.');return}arranger.stop()}
   $$('nav.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   $$('.tab').forEach(s=>s.classList.toggle('active',s.id===name));
   if(name==='music')loadLibrary();
+  if(name!=='visual')ambient(false);
+  placeStage(name);
   $('main').scrollTop=0;render();
 }
 $$('nav.tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
@@ -117,26 +120,79 @@ function sidePicker(r){
   for(const [side,label] of sideLabels(r)){const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',String((r.side||'both')===side));b.onclick=()=>setSide(r,side);pick.append(b)}
   return pick;
 }
-const pickView=Home.create($('#home'),{mode:'pick',handlers:{room:place=>{const r=roomAt(place);if(r)toggleRoom(r.id)},speaker:(place,index)=>{const r=roomAt(place);if(r)toggleSpeaker(r,sideFor(r,index))}}});
-const waveView=Home.create($('#waves'),{mode:'waves',canvas:$('#wavesCanvas'),sample:delay=>Viz.bandsAt(delay)});
+// One 3D view, moved between the Rooms and Visual tabs, so the camera and the graphics are shared.
+const stageBox=document.createElement('div');stageBox.className='stage';$('#roomsStage').append(stageBox);
+const homeView=Home.create(stageBox,{sample:delay=>Viz.bandsAt(delay),handlers:{room:place=>{const r=roomAt(place);if(r)toggleRoom(r.id)},speaker:(place,index)=>{const r=roomAt(place);if(r)toggleSpeaker(r,sideFor(r,index))}}});
+function placeStage(name){const waves=name==='visual',box=waves?$('#visualStage'):name==='speakers'?$('#roomsStage'):null;if(box){if(stageBox.parentElement!==box)box.append(stageBox);homeView.setMode(waves?'waves':'pick')}}
+// One map change at a time, each starting from the map the last one left.
+let mapWrites=Promise.resolve();
+function mapWrite(work){const done=mapWrites.then(work);mapWrites=done.catch(()=>{});return done}
+const arranger=Arrange.create({view:homeView,panel:$('#arrangePanel'),getPlan:()=>homePlan,
+  save:(plan,message)=>mapWrite(async()=>{await command('blueprint',{text:JSON.stringify(plan),keep:true});if(message)notice(message);await loadHome(true,true,true)}),
+  onchange:active=>{document.body.classList.toggle('arranging',active);$('#arrange').setAttribute('aria-pressed',String(active));$('#arrange').textContent=active?'Arranging…':'Arrange';$('#arrangePanel').hidden=!active}});
+const editMap=()=>{if(arranger.active)arranger.cancel();else if(homePlan?.rooms){$('main').scrollTop=0;arranger.start()}};
+$('#arrange').onclick=$('#mapEdit').onclick=editMap;
+$('#settings').onclick=()=>{tab('speakers');$('#mapSettings').open=true;$('#mapSettings').scrollIntoView({block:'start',behavior:calmMotion.matches?'auto':'smooth'})};
+// Small changes to the plan are saved straight away; what plays where stays as it was.
+const mapInUse=()=>{if(arranger.active)notice('Save or cancel your map changes first.');return arranger.active};
+const savePlan=(change,message)=>mapWrite(async()=>{
+  if(mapInUse())throw new Error('editing');
+  const {automatic,error,...plan}=structuredClone(homePlan);change(plan);await command('blueprint',{text:JSON.stringify(plan),keep:true});notice(message);await loadHome(true,true);
+});
+$('#mapAngle').onclick=()=>{const angle=homeView.angle();savePlan(plan=>plan.view=angle,'The map will open from this angle.').catch(()=>{})};
+let namesSignature='';
+function renderRoomNames(){
+  const list=homePlan?.rooms||[],box=$('#roomNames'),signature=JSON.stringify(list.map(r=>[r.id,r.name]));if(signature===namesSignature||box.contains(document.activeElement))return;namesSignature=signature;
+  const title=document.createElement('span');title.className='eyebrow';title.textContent='ROOM NAMES';
+  box.replaceChildren(title,...list.map(r=>{const input=document.createElement('input');input.value=r.name;input.maxLength=60;input.setAttribute('aria-label','Name of '+r.name);
+    input.onkeydown=e=>{if(e.key==='Enter')input.blur()};input.onchange=()=>{const name=input.value.trim();if(!name){input.value=r.name;return}savePlan(plan=>plan.rooms.find(p=>p.id===r.id).name=name,'Renamed to '+name+'.').catch(()=>{input.value=r.name})};return input}));
+}
+$('#viewDrift').onclick=()=>{homeView.setDrift(!homeView.drift);viewTools()};
+$('#viewTop').onclick=()=>homeView.look({tilt:84});$('#viewReset').onclick=()=>homeView.reset();
+const viewTools=()=>{$('#viewDrift').classList.toggle('on',homeView.drift);$('#viewDrift').setAttribute('aria-pressed',String(homeView.drift))};viewTools();
+function ambient(on){document.body.classList.toggle('ambient',on);homeView.start()}
+$('#viewFill').onclick=()=>{ambient(true);notice('Esc brings the controls back.')};
+
+// ---- Christmas: on by itself in December, and yours to switch off
+function dress(){
+  const on=Season.on,c=Season.colors(on),css=v=>`rgb(${v.join()})`,root=document.documentElement.style;
+  document.body.classList.toggle('xmas',on);$('#season').classList.toggle('selected',on);$('#season').setAttribute('aria-pressed',String(on));$('#garland').hidden=!on;
+  root.setProperty('--bass',css(c.bass));root.setProperty('--mids',css(c.mids));root.setProperty('--highs',css(c.highs));
+  homeView.refresh();Viz.dress();garland(performance.now());
+}
+$('#season').onclick=()=>Season.toggle();Season.onchange=()=>dress();
+let garlandAt=0,garlandRaf=0;
+function garland(now){
+  garlandRaf=0;const el=$('#garland');if(!Season.on||document.hidden||!el.clientWidth)return;
+  if(now-garlandAt>=(calmMotion.matches?1000:state.playing?40:90)){
+    garlandAt=now;const dpr=devicePixelRatio||1,w=el.clientWidth,h=el.clientHeight,left=el.getBoundingClientRect().left;
+    if(el.width!==Math.round(w*dpr)||el.height!==Math.round(h*dpr)){el.width=Math.round(w*dpr);el.height=Math.round(h*dpr)}
+    el.getContext('2d').setTransform(dpr,0,0,dpr,0,0);
+    const hooks=[...$$('nav.tabs button').map(b=>b.getBoundingClientRect().left-left),w];
+    Season.garland(el,{hooks,levels:state.playing?Viz.levels():null,playing:!!state.playing,time:now/1000});
+  }
+  if(state.playing)garlandRaf=requestAnimationFrame(garland);else garlandRaf=setTimeout(()=>requestAnimationFrame(garland),homeView.asleep?2000:90);
+}
+const calmMotion=matchMedia('(prefers-reduced-motion: reduce)');
+document.addEventListener('visibilitychange',()=>{if(!garlandRaf)garland(performance.now())});
 let homeKey='';
-async function loadHome(force=false){
-  const key=(state.rooms||[]).map(r=>r.id).join();if(homeAsked&&!force&&key===homeKey)return;homeAsked=true;homeKey=key;
-  try{homePlan=await api('/api/home');pickView.setHome(homePlan);waveView.setHome(homePlan);chipSignature='';render()}catch{homeAsked=false}
+async function loadHome(force=false,keepView=false,own=false){
+  const key=(state.rooms||[]).map(r=>r.id).join();if(!force&&(homeAsked&&key===homeKey||arranger.active))return;homeAsked=true;homeKey=key;
+  try{const plan=await api('/api/home');if(arranger.active&&!own){homeAsked=false;return}homePlan=plan;homeView.setHome(homePlan,{keepView});chipSignature='';render()}catch{homeAsked=false}
 }
 // Blueprints: import a JSON file, export the current one as a starting point, or go back to the starter layout.
-window.importBlueprint=async text=>{try{await command('blueprint',{text});await loadHome(true)}catch{}};
+window.importBlueprint=text=>mapWrite(async()=>{if(mapInUse())return;await command('blueprint',{text});await loadHome(true)}).catch(()=>{});
 $('#blueprintImport').onclick=()=>{if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action:'blueprint'});else $('#blueprintFile').click()};
 $('#blueprintFile').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(file)window.importBlueprint(await file.text())};
 $('#blueprintExport').onclick=()=>{const {automatic,error,...plan}=homePlan||{},text=JSON.stringify(plan,null,1),name=slugify(plan.name||'home')+'.blueprint.json';if(window.webkit?.messageHandlers.native){window.webkit.messageHandlers.native.postMessage({action:'saveBlueprint',text,name});return}const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 const slugify=t=>String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'home';
-$('#blueprintReset').onclick=async()=>{try{await command('blueprintReset');await loadHome(true)}catch{}};
+$('#blueprintReset').onclick=()=>mapWrite(async()=>{if(mapInUse())return;await command('blueprintReset');await loadHome(true)}).catch(()=>{});
 function renderHome(){
   const rooms=state.connected?(state.rooms||[]):[],playing=playingRooms(),places={};
   if(state.connected)loadHome();
   for(const r of rooms){const entry=state.layout?.[r.id];if(entry?.place)places[entry.place]={name:r.name,on:playing.includes(r.id),pending:!!roomTarget,online:r.online,pair:!!r.pair,side:r.side||'both',first:entry.first||'left'}}
-  pickView.update({places});
-  waveView.update({places:Object.fromEntries(Object.entries(places).map(([k,v])=>[k,{...v,pending:false}])),playing:!!state.playing});
+  homeView.update({places,playing:!!state.playing});
+  $('#arrange').hidden=!homePlan?.rooms;renderRoomNames();
   const signature=JSON.stringify([rooms.map(r=>[r.id,r.name,r.online,r.side,!!r.pair]),playing,state.layout,!!roomTarget,!!homePlan]);
   if(signature===chipSignature)return;chipSignature=signature;
   const box=$('#chips');box.replaceChildren();
@@ -224,11 +280,29 @@ $('#rescan').onclick=async()=>{try{notice('Finding music…');const r=await comm
 let queryTimer;
 $('#query').oninput=()=>{++queryVersion;clearTimeout(queryTimer);queryTimer=setTimeout(loadLibrary,160)};
 $('#searchForm').onsubmit=e=>{e.preventDefault();clearTimeout(queryTimer);loadLibrary()};
-async function loadLibrary(){const version=++queryVersion;try{const r=await api('/api/library?q='+encodeURIComponent($('#query').value));if(version!==queryVersion)return;libraryItems=r.items;renderLibrary();$('#searchInfo').textContent=`${r.items.length} matches · on this Mac`}catch(e){if(version===queryVersion)notice(e.message,true)}}
+async function loadLibrary(){const version=++queryVersion;try{const r=await api('/api/library?q='+encodeURIComponent($('#query').value));if(version!==queryVersion)return;libraryItems=r.items;carols=r.musicBox||[];renderCarols();renderLibrary();$('#searchInfo').textContent=`${r.items.length} matches · on this Mac`}catch(e){if(version===queryVersion)notice(e.message,true)}}
 async function playItem(item,withVideo=false){
   if(state.preparation?.active)return;
   if(withVideo&&item.id===state.currentId){nativeVideoAction('showVideo');tab('playing');return}
   try{const result=await command('playFile',{id:item.id,video:withVideo});if(result.preparing)state.preparation={active:true,id:item.id,title:item.title,progress:0};tab('playing')}catch{}
+}
+// Carols from the built-in music box: shown at Christmas, or while one is playing.
+let carols=[];
+function renderCarols(){
+  $('#musicBox').hidden=!carols.length||!(Season.on||carols.some(c=>c.id===state.currentId));
+  $('#carols').replaceChildren(...carols.map(c=>{const b=document.createElement('button');b.className='carol'+(c.id===state.currentId?' current':'');b.textContent=c.title;b.setAttribute('aria-label','Play '+c.title);b.disabled=!!state.preparation?.active||!state.connected;b.onclick=()=>playItem(c);return b}));
+}
+$('#carolsAll').onclick=async()=>{const [first,...rest]=carols;if(!first)return;try{await api('/api/action',{action:'queueClear'});for(const c of rest)await api('/api/action',{action:'queueAdd',id:c.id});await playItem(first)}catch(e){notice(e.message,true)}};
+// Up next: what plays when this track ends.
+let queueSignature='';
+$('#queueClear').onclick=()=>run('queueClear');
+function renderQueue(){
+  const queue=state.connected?state.queue||[]:[],signature=JSON.stringify(queue);$('#queue').hidden=!queue.length;if(signature===queueSignature)return;queueSignature=signature;
+  $('#queueList').replaceChildren(...queue.map(item=>{
+    const row=document.createElement('li'),play=document.createElement('button'),remove=document.createElement('button');
+    play.className='queue-play';play.textContent=item.title;play.title='Play now';play.onclick=()=>run('queuePlay',{key:item.key});
+    remove.className='queue-remove';remove.textContent='×';remove.setAttribute('aria-label','Remove '+item.title+' from up next');remove.onclick=()=>run('queueRemove',{key:item.key});
+    row.append(play,remove);return row}));
 }
 function renderLibrary(){
   const list=$('#library');list.replaceChildren();
@@ -240,6 +314,7 @@ function renderLibrary(){
     b.querySelector('.song-name').textContent=item.title;b.querySelector('.song-meta').textContent=item.folder+' · '+item.format;
     b.setAttribute('aria-label','Play '+item.title);b.disabled=!!state.preparation?.active;b.onclick=()=>playItem(item);row.append(b);
     if(item.hasVideo){const v=document.createElement('button');v.className='video-choice';v.textContent='Play with video';v.setAttribute('aria-label','Play '+item.title+' with synced silent video');v.disabled=!!state.preparation?.active;v.onclick=()=>playItem(item,true);row.append(v)}
+    const later=document.createElement('button');later.className='video-choice';later.textContent='+ Up next';later.setAttribute('aria-label','Add '+item.title+' to up next');later.onclick=async()=>{try{await command('queueAdd',{id:item.id});notice(item.title+' plays next in line.')}catch{}};row.append(later);
     list.append(row);
   }
 }
@@ -302,9 +377,19 @@ function renderDownload(){
 const Viz=(()=>{
   const BARS=48,ROWS=26,REFLECT=5,calm=matchMedia('(prefers-reduced-motion: reduce)');
   // Colour follows pitch, low to high: magenta bass, amber mids, cyan highs, violet air.
-  const STOPS=[[255,45,120],[255,110,60],[255,196,64],[110,232,140],[64,210,255],[150,130,255]];
+  const PITCH=[[255,45,120],[255,110,60],[255,196,64],[110,232,140],[64,210,255],[150,130,255]],WINTER=[[226,28,48],[255,84,58],[255,190,70],[190,226,110],[70,224,146],[196,236,255]];
+  let STOPS=PITCH;
   const colourAt=t=>{const x=t*(STOPS.length-1),i=Math.min(STOPS.length-2,Math.floor(x)),f=x-i;return STOPS[i].map((v,k)=>Math.round(v+(STOPS[i+1][k]-v)*f))};
-  const COLOURS=[...Array(BARS)].map((_,c)=>colourAt(c/(BARS-1)));
+  const paint=()=>[...Array(BARS)].map((_,c)=>colourAt(c/(BARS-1)));let COLOURS=paint();
+  // At Christmas snow falls through the spectrum, settles on the bars, and is thrown off when they jump.
+  let flakes=[],settled=new Array(BARS).fill(0);
+  function dress(){STOPS=Season.on?WINTER:PITCH;COLOURS=paint();flakes=Season.on&&!calm.matches?[...Array(54)].map(()=>({x:Math.random()*BARS,y:Math.random()*ROWS,v:2+Math.random()*3,s:Math.random()})):[];settled.fill(0);draw(!state.playing)}
+  function snowfall(dt){
+    for(const f of flakes){f.y-=f.v*dt;f.x=(f.x+Math.sin(last/900+f.s*9)*dt*1.4+BARS)%BARS;const i=Math.min(BARS-1,Math.floor(f.x)),top=peak[i]*ROWS;if(f.y<=top+settled[i]){if(top>.6)settled[i]=Math.min(1.6,settled[i]+.35);f.y=ROWS+Math.random()*4;f.x=Math.random()*BARS}}
+    for(let i=0;i<BARS;i++)if(level[i]>=peak[i]-.004&&fall[i]===0&&level[i]>.15)settled[i]*=Math.exp(-dt*9);
+  }
+  // Twelve loudness steps from low to high, for the lights under the tabs.
+  const levels=()=>[...Array(12)].map((_,i)=>Math.max(level[i*4],level[i*4+1],level[i*4+2],level[i*4+3]));
   let data=null,meta=null,low=null,span=null,loadedFor='',loading=false,retry=0,raf=0,last=0,message='';
   let level=new Array(BARS).fill(0),fall=new Array(BARS).fill(0),peak=new Array(BARS).fill(0);
   async function load(id){
@@ -344,7 +429,7 @@ const Viz=(()=>{
     raf=0;
     if(!data||!state.playing||document.hidden){draw(true);mark(true);return}
     if(calm.matches&&now-last<400){raf=requestAnimationFrame(frame);return}
-    step(now);draw(false);mark(false);raf=requestAnimationFrame(frame);
+    const dt=Math.min(.1,(now-(last||now))/1000);step(now);snowfall(dt);draw(false);mark(false);raf=requestAnimationFrame(frame);
   }
   function canvas(el){
     const dpr=devicePixelRatio||1,w=el.clientWidth,h=el.clientHeight;
@@ -362,12 +447,13 @@ const Viz=(()=>{
         const light=.45+.55*(r/ROWS);g.fillStyle=`rgb(${R*light|0},${G*light|0},${B*light|0})`;
         g.beginPath();g.arc(x,y,dot*(.45+.55*amount),0,Math.PI*2);g.fill();
       }
-      if(top>filled+.6){const y=base-ch*(Math.min(ROWS-1,Math.floor(top))+.5);g.fillStyle='#f2f2f2';g.fillRect(x-dot*.8,y-dot*.35,dot*1.6,dot*.7)}   // peak cap
+      if(top>filled+.6){const y=base-ch*(Math.min(ROWS-1,Math.floor(top))+.5);g.fillStyle='#f2f2f2';const deep=settled[i]*ch*.5;g.fillRect(x-dot*.8,y-dot*.35-deep,dot*1.6,dot*.7+deep)}   // peak cap, deeper when snow has settled
       for(let r=0;r<REFLECT;r++){   // a faint mirror under the line
         const amount=Math.max(0,Math.min(1,filled-r));if(amount<=0)continue;
         const y=base+ch*(r+1),fade=.22*(1-r/REFLECT);g.fillStyle=`rgba(${R},${G},${B},${fade})`;g.beginPath();g.arc(x,y,dot*.55*amount,0,Math.PI*2);g.fill();
       }
     }
+    if(!still)for(const f of flakes){g.fillStyle=`rgba(225,236,250,${.25+.5*f.s})`;const r=dot*(.16+.22*f.s);g.beginPath();g.arc(f.x*cw,base-f.y*ch,r,0,Math.PI*2);g.fill()}
     g.fillStyle='#2a2a2a';g.fillRect(0,base+ch*.25,w,1);
     const msg=$('#vizMessage');msg.textContent=still?message:'';
   }
@@ -386,10 +472,10 @@ const Viz=(()=>{
     if(id!==loadedFor&&!loading&&Date.now()>retry){message='Listening to the track…';load(id)}
     if(!state.playing){draw(true);mark(true)}
     if(data&&state.playing&&!raf){last=0;raf=requestAnimationFrame(frame)}
-    waveView.start();
+    homeView.start();
   }
   addEventListener('resize',()=>draw(!state.playing));document.addEventListener('visibilitychange',update);
-  return {update,fit,bandsAt};
+  return {update,fit,bandsAt,dress,levels};
 })();
 
 // ---- render everything from the latest state
@@ -429,15 +515,17 @@ function render(){
   $('#statusLine').textContent=state.busy||(connected?'Ready · '+state.libraryCount+' music files':'Looking for your Sonos');
   const marks=$('#bookmarks'),signature=JSON.stringify(state.bookmarks||[]);
   if(marks.dataset.signature!==signature){marks.dataset.signature=signature;marks.replaceChildren();for(const m of state.bookmarks||[]){const b=document.createElement('button');b.textContent=m.name;b.title='Play from '+clock(m.time)+' · Option-click to remove';b.onclick=e=>e.altKey?run('removeBookmark',{time:m.time}):run('seek',{seconds:m.time});marks.append(b)}}
-  renderDownload();Viz.fit();Viz.update();
+  renderDownload();renderQueue();renderCarols();Viz.fit();Viz.update();
 }
 let refreshing=false;
 async function refresh(){if(refreshing)return;refreshing=true;try{state=await api('/api/state');if(state.updated&&Date.now()/1000-state.updated>15){state.connected=false;state.error='Checking your speakers…'}render()}catch(e){state.connected=false;state.error='Connecting to your controls…';render()}finally{refreshing=false}}
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&document.body.classList.contains('ambient')){ambient(false);e.preventDefault();return}
   if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey||!state.connected)return;
-  const keys={'v':()=>$('#openVideo').click(),' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),ArrowUp:()=>nudgeVolume(2),ArrowDown:()=>nudgeVolume(-2),'1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('sound'),'5':()=>tab('visual')};
+  const keys={'v':()=>$('#openVideo').click(),' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),ArrowUp:()=>nudgeVolume(2),ArrowDown:()=>nudgeVolume(-2),'1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('sound'),'5':()=>tab('visual'),f:()=>{const on=!document.body.classList.contains('ambient');if(on)tab('visual');ambient(on)}};
   if(keys[e.key]){e.preventDefault();keys[e.key]()}
 });
+dress();
 // Deep link: ?tab=sound opens that tab (handy for docs and screenshots).
 {const start=new URLSearchParams(location.search).get('tab');const names={listen:'playing',music:'music',rooms:'speakers',sound:'sound',visual:'visual'};if(names[start])tab(names[start])}
 setInterval(refresh,1800);refresh();

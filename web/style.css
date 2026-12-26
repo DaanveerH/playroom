@@ -103,41 +103,38 @@ select{font-size:11px;background:#000;border:1px solid var(--line-strong);border
 .check input{accent-color:#ddd}
 .empty{padding:22px 8px;text-align:center;color:var(--muted);line-height:1.6;font-size:12px}
 
-/* rooms */
-.home{margin:12px -20px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:repeating-linear-gradient(0deg,transparent 0 13px,#ffffff05 13px 14px),repeating-linear-gradient(90deg,transparent 0 13px,#ffffff05 13px 14px)}
-.home svg{display:block;width:100%;height:auto;max-height:52vh;user-select:none;-webkit-user-select:none}
-.home .floor{fill:#0f0f0f;stroke:#333;stroke-width:.6}
-.home .floor.live{fill:#151515;stroke:#555}
-#home .floor.live{cursor:pointer}
-#home .floor.live:hover{fill:#1d1d1d}
-.home .floor.on{stroke:#f2f2f2;stroke-width:.9}
-.home .floor.pending{animation:rt-pending 1s ease-in-out infinite}
-.home .floor.offline{opacity:.5}
-.home .dither-on{fill:#1a1a1a}.home .dither-on-ch{fill:#8a8a8a;font-size:4.5px;text-anchor:middle}
-.home .flat{fill:#1a1a1a;stroke:#2e2e2e;stroke-width:.5}
-.home .solids,.home .labels,.home .cells,.home .flats{pointer-events:none}
-.home .solids polygon{stroke:#8c8c8c;stroke-width:.45}
-.home .solids .glass{opacity:.18;stroke:#d0d0d0}
-.home .solids .speaker{stroke:#6a6a6a}
-.home .solids .speaker.lit{fill:#f2f2f2;stroke:#fff;stroke-width:.8}
-.home .cells text{text-anchor:middle;font-family:'SF Mono',ui-monospace,monospace}
-.home .label{font-size:8px;letter-spacing:1.2px;font-weight:600;text-anchor:middle;fill:#bdbdbd;paint-order:stroke;stroke:#000;stroke-width:3px}
-.home .label.on{fill:#fff}
-.home .target{cursor:pointer}.waves .target{cursor:default}
-.home .target circle{fill:transparent}
-.home .target .dot{fill:#0a0a0a;stroke:#8a8a8a;stroke-width:.8}
-.home .target.on .dot{fill:#fff;stroke:#fff}
-#home .target:hover .dot{stroke:#fff}
-.home .target text{font-size:6.5px;letter-spacing:.8px;fill:#9a9a9a;text-transform:uppercase;paint-order:stroke;stroke:#000;stroke-width:3px;pointer-events:none}
-.home .target.on text{fill:#fff}
-.waves{background:#050505;position:relative}
-.waves canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.waves svg{position:relative}
-.waves .floor,.waves .floor.live,.waves .floor.on{fill:transparent}
-.waves svg{max-height:68vh;min-height:320px}
-#visual.active{display:flex;flex-direction:column;justify-content:center;min-height:100%}
-#visual .home{margin-top:0}
-@keyframes rt-pending{50%{opacity:.6}}
+/* rooms: one 3D view (home.js, stage.js) that moves between the Rooms and Visual tabs */
+.home{margin:12px -20px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#050505;position:relative;height:clamp(300px,52vh,720px)}
+.stage{position:absolute;inset:0;overflow:hidden}
+.stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.marks{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.marks span{position:absolute;left:0;top:0;white-space:nowrap;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 8px #000;will-change:transform}
+.mark-room{font-size:12px;font-weight:600;letter-spacing:1.8px;color:#b9b9b9}.mark-room.on{color:#fff}
+.mark-room.quiet{font-size:9px;font-weight:500;color:#6d6d6d}
+.mark-speaker{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:#9a9a9a}.mark-speaker.on{color:#fff}
+.waves .mark-room.quiet{display:none}
+.no-stage .marks{display:grid;place-items:center;color:var(--muted)}
+.waves{flex:1;height:auto;min-height:300px;margin-top:0}
+#visual.active{display:flex;flex-direction:column;height:100%}
+.visual-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.visual-bar .legend{padding-top:0}
+.view-tools{display:flex;align-items:center;gap:4px}
+.arrange-panel{margin:0 0 12px}
+.arrange-add{display:flex;gap:6px;overflow-x:auto;padding:10px 0 8px;scrollbar-width:thin}.arrange-add .chip{flex:none}.arrange-add .chip:before{content:'+ '}
+.arrange-item,.arrange-actions,.arrange-sizes{display:flex;align-items:center;gap:6px}.arrange-picker{flex:1;min-width:0;max-width:none;min-height:32px}
+.arrange-item button,.arrange-actions button{min-height:32px;padding:0 12px;font-size:11px}.arrange-actions{margin-top:8px}.arrange-actions .text-button{margin-right:auto;padding-left:0}
+.arrange-sizes{gap:18px;margin-top:8px}.arrange-size{display:flex;align-items:center;gap:6px}.arrange-size .subtle{margin:0}.arrange-size button{width:32px;min-height:32px;padding:0}.arrange-size output{min-width:48px;text-align:center;font-size:11px}
+/* while editing the map: the map, the tools, nothing else */
+.arranging #chips,.arranging #mapSettings,.arranging #groupLabel{display:none}.arranging .home{height:max(260px,calc(100vh - 480px))}
+.map-step{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.map-step button{flex-shrink:0;padding:0 16px;font-size:11px}
+.room-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;padding:12px 0;border-top:1px solid var(--line)}
+.room-names .eyebrow{grid-column:1/-1}
+.room-names input{background:transparent;border:1px solid var(--line-strong);padding:9px 10px;font-size:11px;min-width:0}
+#arrange[aria-pressed=true]{text-decoration:none;color:var(--muted)}
+/* only the rooms */
+.ambient header,.ambient nav.tabs,.ambient .garland,.ambient .player-bar,.ambient .visual-bar{display:none}
+.ambient main{padding:0}.ambient #visual.active{max-width:none}.ambient .home{margin:0;border:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .chip{min-height:30px;padding:0 12px;border:1px solid var(--line-strong);border-radius:0;font-size:11px;color:var(--muted)}
 .chip:before{content:'[ ] ';color:var(--dim)}
@@ -145,6 +142,23 @@ select{font-size:11px;background:#000;border:1px solid var(--line-strong);border
 .chip.on:hover{background:#fff}
 #placement{display:grid;gap:2px}
 #placement .text-button{justify-self:start;margin:2px 0 8px}
+
+/* up next and the music box */
+.queue{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.queue ol{list-style:none;margin:0;padding:0;max-height:190px;overflow:auto;counter-reset:queue}
+.queue li{display:flex;align-items:center;border-bottom:1px solid var(--line);counter-increment:queue}
+.queue li:before{content:counter(queue);width:20px;color:var(--dim);font-size:10px}
+.queue-play{flex:1;min-width:0;text-align:left;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queue-remove{width:34px;color:var(--muted)}
+.music-box{margin:14px 0 4px;border:1px solid var(--line);padding:12px 14px}
+.carols{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+.carol{border:1px solid var(--line-strong);border-radius:0;padding:0 12px;min-height:40px;text-align:left;font-size:11px}
+.carol:before{content:'♪ ';color:var(--mids)}.carol:hover{border-color:var(--accent)}
+.carol.current{background:var(--accent);color:#000}
+/* Christmas: the lights are the spectrum, so colour still belongs to the music */
+.garland{display:block;width:calc(100% - 32px);height:34px;margin:0 16px -12px;pointer-events:none;position:relative;z-index:1}
+.xmas .player-bar{position:relative}
+.xmas .player-bar:before{content:'';position:absolute;left:0;right:0;top:-6px;height:8px;pointer-events:none;background:radial-gradient(ellipse 19px 6px at 50% 100%,#dfe7f2 98%,transparent) 0 0/31px 100%,radial-gradient(ellipse 30px 8px at 50% 100%,#c9d4e4 98%,transparent) 11px 0/53px 100%}
 
 /* sound */
 .profile-block{margin:10px 0 16px}
@@ -191,8 +205,8 @@ select{font-size:11px;background:#000;border:1px solid var(--line-strong);border
 .video-mode .transport{margin:6px auto 4px;max-width:360px}
 .video-mode .play{width:42px;height:42px}
 
-@media(max-height:700px){.home svg{max-height:44vh}.waves svg{max-height:54vh}.viz-box{padding:8px}.viz{height:160px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}.home .floor{animation:none!important}}
+@media(max-height:700px){.home{height:44vh}.waves{height:auto}.viz-box{padding:8px}.viz{height:160px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .blueprint-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
 .blueprint-actions .secondary{min-height:32px;padding:0 12px;font-size:11px}
 
@@ -209,9 +223,9 @@ select{font-size:11px;background:#000;border:1px solid var(--line-strong);border
   #playing .viz{height:420px}
   #playing>.timeline,#playing>.transport,#playing>#openVideo,#playing>.more{grid-column:1}
   h1{font-size:26px}
-  .home{margin-left:0;margin-right:0;border:1px solid var(--line)}
-  .home svg{max-height:66vh}
-  .waves svg{max-height:74vh}
+  .home{margin-left:0;margin-right:0;border:1px solid var(--line);height:62vh}
+  .waves{height:auto;margin-top:0}
+  .garland{width:min(1180px,calc(100% - 48px));margin-left:auto;margin-right:auto}
   #rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
   #rooms .room-card{margin:0}
   .library{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));column-gap:20px}

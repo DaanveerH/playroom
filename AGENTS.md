@@ -6,7 +6,8 @@ Keep it lightweight. No Electron, web framework, cloud service, account, or AI s
 - `App.swift`: AppKit window, WKWebView, menu, and local controller lifecycle.
 - `NativeVideo.swift`: retained AVPlayer, speaker-clock sync, fast show/hide.
 - `LocalAudio.swift`, `local.py`: this Mac as the speaker when no Sonos is found. `local.py` answers the controller's speaker calls; the app's own audio player makes the sound and reports its position.
-- `web/`: plain HTML, CSS, and JavaScript controls. `home.js` draws the clickable 3D home map (SVG, no libraries) from an optional `home.json` in Application Support.
+- `web/`: plain HTML, CSS, and JavaScript controls, no libraries. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
+- `musicbox.py`: carols the app synthesises itself (public-domain tunes) into Application Support on first play.
 - `server.py`, `sonos.py`: authenticated loopback API (8776), discovery, speaker commands.
 - `media.py`: network audio server (8775), registered files only, byte-range seeking.
 - `library.py`, `video.py`: local search and cached FFmpeg preparation; software-only video (AV1, VP9, >1440p) gets a one-time 1080p H.264 copy.
@@ -23,4 +24,4 @@ Tests use temporary data and mock speakers. Never change real speaker playback i
 Keep video muted with audio tracks disabled. Hiding video must not stop Sonos or reload the player. On this Mac, sound comes only from `LocalAudio.swift`.
 Keep controller authentication and registered-file restrictions. Do not commit media, settings, logs, or personal paths.
 Use only system frameworks and the Python standard library; FFmpeg and yt-dlp stay external dependencies.
-Blueprints of real homes are personal: keep `home.json` out of the repo. Colour is reserved for the music; the rest stays monochrome.
+Blueprints of real homes are personal: keep `home.json` out of the repo. Colour is reserved for the music; the rest stays monochrome. At Christmas the lights show the music too, and `xmas` in the header switches it all off.
