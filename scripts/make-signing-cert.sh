@@ -6,7 +6,7 @@ set -euo pipefail
 name="${PLAYROOM_SIGNING_NAME:-Play Room Local Signing}"
 if security find-identity -p codesigning | grep -q "\"$name\""; then echo "Already set up: $name"; exit 0; fi
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-pass=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+pass=$(/usr/bin/openssl rand -hex 16)
 cat >"$work/cert.cnf" <<CONF
 [req]
 distinguished_name=dn

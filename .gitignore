@@ -5,3 +5,13 @@ dist/
 *.app/
 .env*
 *.log
+# Personal data: never in the repo
+home.json
+home.json.bak
+settings.json
+spotify.json
+media.json
+runtime.json
+*.blueprint.json
+*.pem
+*.p12

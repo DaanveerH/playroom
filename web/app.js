@@ -127,6 +127,8 @@ function placeStage(name){const waves=name==='visual',box=waves?$('#visualStage'
 // One map change at a time, each starting from the map the last one left.
 let mapWrites=Promise.resolve();
 function mapWrite(work){const done=mapWrites.then(work);mapWrites=done.catch(()=>{});return done}
+const setup=Setup.create({root:$('#setup'),command,getState:()=>state,getPlan:()=>homePlan,loadHome:()=>loadHome(true),find:reconnect,external:url=>openExternal(url),native:message=>window.webkit?.messageHandlers.native.postMessage(message),done:()=>{tab('speakers');refresh()}});
+$('#setupAgain').onclick=()=>{if(!mapInUse())setup.open()};
 const arranger=Arrange.create({view:homeView,panel:$('#arrangePanel'),getPlan:()=>homePlan,
   save:(plan,message)=>mapWrite(async()=>{await command('blueprint',{text:JSON.stringify(plan),keep:true});if(message)notice(message);await loadHome(true,true,true)}),
   onchange:active=>{document.body.classList.toggle('arranging',active);$('#arrange').setAttribute('aria-pressed',String(active));$('#arrange').textContent=active?'Arranging…':'Arrange';$('#arrangePanel').hidden=!active}});
@@ -140,12 +142,34 @@ const savePlan=(change,message)=>mapWrite(async()=>{
   const {automatic,error,...plan}=structuredClone(homePlan);change(plan);await command('blueprint',{text:JSON.stringify(plan),keep:true});notice(message);await loadHome(true,true);
 });
 $('#mapAngle').onclick=()=>{const angle=homeView.angle();savePlan(plan=>plan.view=angle,'The map will open from this angle.').catch(()=>{})};
-let namesSignature='';
+let namesSignature='',removing='';
+// The rooms themselves: rename, resize, add, remove. The server works out what has to move.
+const editRoom=(change,message)=>mapWrite(async()=>{if(mapInUse())throw new Error('editing');await command('editRoom',change);if(message)notice(message);await loadHome(true,true)}).catch(()=>{});
 function renderRoomNames(){
-  const list=homePlan?.rooms||[],box=$('#roomNames'),signature=JSON.stringify(list.map(r=>[r.id,r.name]));if(signature===namesSignature||box.contains(document.activeElement))return;namesSignature=signature;
-  const title=document.createElement('span');title.className='eyebrow';title.textContent='ROOM NAMES';
-  box.replaceChildren(title,...list.map(r=>{const input=document.createElement('input');input.value=r.name;input.maxLength=60;input.setAttribute('aria-label','Name of '+r.name);
-    input.onkeydown=e=>{if(e.key==='Enter')input.blur()};input.onchange=()=>{const name=input.value.trim();if(!name){input.value=r.name;return}savePlan(plan=>plan.rooms.find(p=>p.id===r.id).name=name,'Renamed to '+name+'.').catch(()=>{input.value=r.name})};return input}));
+  const list=homePlan?.rooms||[],box=$('#roomNames'),shapes=!!(homePlan?.autoWalls);
+  const span=(r,i)=>{const v=r.poly.map(p=>p[i]);return Math.max(...v)-Math.min(...v)};
+  const signature=JSON.stringify([shapes,removing,list.map(r=>[r.id,r.name,span(r,0),span(r,1)])]);if(signature===namesSignature||/INPUT|SELECT/.test(document.activeElement?.tagName)&&box.contains(document.activeElement))return;namesSignature=signature;
+  const focus=box.contains(document.activeElement)?document.activeElement.dataset.key:'';
+  const make=(tag,className,text)=>{const e=document.createElement(tag);if(className)e.className=className;if(text)e.textContent=text;return e};
+  const rows=list.map(r=>{
+    const row=make('div','room-edit'),input=make('input');input.value=r.name;input.maxLength=60;input.setAttribute('aria-label','Name of '+r.name);
+    input.onkeydown=e=>{if(e.key==='Enter')input.blur()};input.onchange=()=>{const name=input.value.trim();if(!name){input.value=r.name;return}savePlan(plan=>plan.rooms.find(p=>p.id===r.id).name=name,'Renamed to '+name+'.').catch(()=>{input.value=r.name})};row.append(input);
+    if(shapes){
+      for(const [axis,i] of [['width',0],['depth',1]]){
+        const size=span(r,i),group=make('span','room-size'),step=by=>{const b=make('button','secondary',by<0?'−':'+');b.dataset.key=[r.id,axis,by].join();b.setAttribute('aria-label',`${r.name}: ${axis} ${by<0?'smaller':'larger'}`);b.disabled=size+by<4||size+by>200;b.onclick=()=>editRoom({op:'resize',id:r.id,axis,value:Math.round(size+by)});return b};
+        group.append(step(-1),make('output','',(i?'D ':'W ')+Math.round(size*10)/10),step(1));row.append(group);
+      }
+      const remove=make('button','text-button',removing===r.id?'Really remove?':'Remove');remove.dataset.key=r.id+',remove';remove.setAttribute('aria-label',(removing===r.id?'Really remove ':'Remove ')+r.name);remove.disabled=list.length<2;
+      remove.onclick=()=>{if(removing===r.id){removing='';editRoom({op:'remove',id:r.id},r.name+' is off the map.')}else{removing=r.id;renderRoomNames();setTimeout(()=>{if(removing===r.id){removing='';renderRoomNames()}},4000)}};input.after(remove);
+    }
+    return row});
+  const add=make('div','room-add');
+  if(shapes){
+    const type=make('select');type.setAttribute('aria-label','Kind of room to add');for(const [v,t] of Setup.TYPES){const o=make('option','',t);o.value=v;type.append(o)}type.value='bedroom';
+    const size=make('select');size.setAttribute('aria-label','Size of the room to add');for(const [v,,hint] of Setup.SIZES){const o=make('option','',v[0].toUpperCase()+v.slice(1)+' · '+hint.split(' (')[0]);o.value=v;size.append(o)}size.value='medium';
+    const go=make('button','secondary','+ Add room');go.onclick=()=>editRoom({op:'add',type:type.value,size:size.value,name:type.selectedOptions[0].textContent},'Added to the right of your home.');add.append(type,size,go);
+  }else add.append(make('p','footnote','This blueprint draws its own walls, so room sizes are changed in the file.'));
+  box.replaceChildren(make('span','eyebrow',shapes?'ROOMS · SIZES IN FEET':'ROOM NAMES'),...rows,add);if(focus)box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
 }
 $('#viewDrift').onclick=()=>{homeView.setDrift(!homeView.drift);viewTools()};
 $('#viewTop').onclick=()=>homeView.look({tilt:84});$('#viewReset').onclick=()=>homeView.reset();
@@ -280,7 +304,29 @@ $('#rescan').onclick=async()=>{try{notice('Finding music…');const r=await comm
 let queryTimer;
 $('#query').oninput=()=>{++queryVersion;clearTimeout(queryTimer);queryTimer=setTimeout(loadLibrary,160)};
 $('#searchForm').onsubmit=e=>{e.preventDefault();clearTimeout(queryTimer);loadLibrary()};
-async function loadLibrary(){const version=++queryVersion;try{const r=await api('/api/library?q='+encodeURIComponent($('#query').value));if(version!==queryVersion)return;libraryItems=r.items;carols=r.musicBox||[];renderCarols();renderLibrary();$('#searchInfo').textContent=`${r.items.length} matches · on this Mac`}catch(e){if(version===queryVersion)notice(e.message,true)}}
+let source=localStorage.getItem('playroom-source')==='spotify'?'spotify':'local',spotifyWas=null;
+const spotifyReady=()=>!!state.spotify?.connected;
+function openExternal(url){if(window.webkit?.messageHandlers.native)window.webkit.messageHandlers.native.postMessage({action:'openURL',url});else window.open(url,'_blank','noopener')}
+function renderSource(){
+  $$('#source button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===source)));
+  const spotify=source==='spotify',ready=spotifyReady();
+  if(state.spotify){const now=!!state.spotify.ready;if(spotifyWas===false&&now){if(spotify)setTimeout(loadLibrary)}spotifyWas=now}
+  const panel=$('#spotifySetup'),show=spotify&&!ready,signature=show?JSON.stringify(state.spotify):'';panel.hidden=!show;
+  if(show&&panel.dataset.signature!==signature)panel.replaceChildren(Setup.SpotifyPanel(state,{command,external:openExternal}));panel.dataset.signature=signature;
+  $('#searchForm').hidden=$('#library').hidden=$('#searchInfo').hidden=show;
+  $('#spotifyDisconnect').hidden=!spotify||!ready;$('#localTools').hidden=spotify;
+  $('#query').placeholder=spotify?'Search songs, albums, playlists':'Search artists, sets, years';
+}
+$$('#source button').forEach(b=>b.onclick=()=>{source=b.dataset.value;localStorage.setItem('playroom-source',source);libraryItems=[];renderSource();loadLibrary()});
+$('#spotifyDisconnect').onclick=async()=>{try{await command('spotifyDisconnect');state.spotify={...state.spotify,connected:false};libraryItems=[];renderSource();renderLibrary()}catch{}};
+async function loadLibrary(){
+  const version=++queryVersion,spotify=source==='spotify',q=$('#query').value;renderSource();
+  if(spotify&&!spotifyReady())return;
+  if(spotify&&!state.spotify.ready){libraryItems=[];renderLibrary();$('#searchInfo').textContent='Starting Spotify…';return}
+  if(spotify)$('#searchInfo').textContent=q.trim()?'Searching Spotify…':'Loading your playlists…';
+  try{const r=await api((spotify?'/api/spotify/search?q=':'/api/library?q=')+encodeURIComponent(q));if(version!==queryVersion)return;libraryItems=r.items;if(!spotify){carols=r.musicBox||[];renderCarols()}renderLibrary();$('#searchInfo').textContent=spotify&&!q.trim()?'Your Spotify library':state.scanning&&!spotify?'Looking for music…':`${r.items.length} ${q.trim()?'match':'file'}${r.items.length===1?'':q.trim()?'es':'s'} · ${spotify?'on Spotify':'on this Mac'}`}catch(e){if(version===queryVersion){$('#searchInfo').textContent=spotify?'Spotify':'Music on this Mac';notice(e.message,true)}}
+}
+async function playSpotify(item){try{await command('spotifyPlay',{uri:item.uri});tab('playing')}catch{}}
 async function playItem(item,withVideo=false){
   if(state.preparation?.active)return;
   if(withVideo&&item.id===state.currentId){nativeVideoAction('showVideo');tab('playing');return}
@@ -289,7 +335,7 @@ async function playItem(item,withVideo=false){
 // Carols from the built-in music box: shown at Christmas, or while one is playing.
 let carols=[];
 function renderCarols(){
-  $('#musicBox').hidden=!carols.length||!(Season.on||carols.some(c=>c.id===state.currentId));
+  $('#musicBox').hidden=!carols.length||source==='spotify'||!(Season.on||carols.some(c=>c.id===state.currentId));
   $('#carols').replaceChildren(...carols.map(c=>{const b=document.createElement('button');b.className='carol'+(c.id===state.currentId?' current':'');b.textContent=c.title;b.setAttribute('aria-label','Play '+c.title);b.disabled=!!state.preparation?.active||!state.connected;b.onclick=()=>playItem(c);return b}));
 }
 $('#carolsAll').onclick=async()=>{const [first,...rest]=carols;if(!first)return;try{await api('/api/action',{action:'queueClear'});for(const c of rest)await api('/api/action',{action:'queueAdd',id:c.id});await playItem(first)}catch(e){notice(e.message,true)}};
@@ -306,15 +352,23 @@ function renderQueue(){
 }
 function renderLibrary(){
   const list=$('#library');list.replaceChildren();
-  if(!libraryItems.length){const p=document.createElement('p');p.className='empty';p.textContent='No matches yet. Try another name or add a music folder.';list.append(p)}
+  if(!libraryItems.length){const p=document.createElement('p');p.className='empty';p.textContent=source==='spotify'?($('#query').value.trim()?'Nothing on Spotify by that name.':state.spotify?.ready?'Type to search Spotify.':'One moment…'):$('#query').value.trim()?'No matches. Try another name.':state.scanning?'Looking for music…':'No music yet. Add a folder, or save something from a link below.';list.append(p)}
   for(const item of libraryItems){
+    if(item.uri){
+      const row=document.createElement('div');row.className='song-row';const b=document.createElement('button');b.className='song';
+      b.innerHTML='<span class="record"></span><span><span class="song-name"></span><span class="song-meta"></span></span><span class="arrow">▶</span>';
+      b.querySelector('.song-name').textContent=item.title;b.querySelector('.song-meta').textContent=item.meta;
+      if(item.image){const art=document.createElement('img');art.src=item.image;art.alt='';art.loading='lazy';art.className='thumb';art.onerror=()=>art.remove();b.querySelector('.record').replaceChildren(art);b.querySelector('.record').classList.add('has-art')}
+      if(item.duration){const time=document.createElement('span');time.className='song-time';time.textContent=clock(item.duration);b.append(time)}
+      b.setAttribute('aria-label','Play '+item.title+' from Spotify');b.onclick=()=>playSpotify(item);row.append(b);list.append(row);continue;
+    }
     const row=document.createElement('div');row.className='song-row';
     const b=document.createElement('button');b.className='song'+(item.id===state.currentId?' current':'');
     b.innerHTML='<span class="record"></span><span><span class="song-name"></span><span class="song-meta"></span></span><span class="arrow">▶</span>';
     b.querySelector('.song-name').textContent=item.title;b.querySelector('.song-meta').textContent=item.folder+' · '+item.format;
     b.setAttribute('aria-label','Play '+item.title);b.disabled=!!state.preparation?.active;b.onclick=()=>playItem(item);row.append(b);
-    if(item.hasVideo){const v=document.createElement('button');v.className='video-choice';v.textContent='Play with video';v.setAttribute('aria-label','Play '+item.title+' with synced silent video');v.disabled=!!state.preparation?.active;v.onclick=()=>playItem(item,true);row.append(v)}
-    const later=document.createElement('button');later.className='video-choice';later.textContent='+ Up next';later.setAttribute('aria-label','Add '+item.title+' to up next');later.onclick=async()=>{try{await command('queueAdd',{id:item.id});notice(item.title+' plays next in line.')}catch{}};row.append(later);
+    if(item.hasVideo){const v=document.createElement('button');v.className='video-choice';v.textContent='Video';v.setAttribute('aria-label','Play '+item.title+' with synced silent video');v.disabled=!!state.preparation?.active;v.onclick=()=>playItem(item,true);row.append(v)}
+    const later=document.createElement('button');later.className='video-choice';later.textContent='+ Next';later.setAttribute('aria-label','Add '+item.title+' to up next');later.onclick=async()=>{try{await command('queueAdd',{id:item.id});notice(item.title+' plays next in line.')}catch{}};row.append(later);
     list.append(row);
   }
 }
@@ -468,7 +522,7 @@ const Viz=(()=>{
   function fit(){}
   function update(){
     const id=state.connected&&state.currentId?state.currentId:'';
-    if(!id){data=null;loadedFor='';message='';draw(true);mark(true);return}
+    if(!id){data=null;loadedFor='';message=state.playing&&state.source?'Live bars need your own music files':'';draw(true);mark(true);return}
     if(id!==loadedFor&&!loading&&Date.now()>retry){message='Listening to the track…';load(id)}
     if(!state.playing){draw(true);mark(true)}
     if(data&&state.playing&&!raf){last=0;raf=requestAnimationFrame(frame)}
@@ -478,9 +532,17 @@ const Viz=(()=>{
   return {update,fit,bandsAt,dress,levels};
 })();
 
+// ---- cover of what a speaker is playing. The server fetches it; the page only ever asks for "the current one".
+let coverKey='',coverUrl='';
+async function renderCover(key){
+  if(key===coverKey)return;coverKey=key;const img=$('#cover');img.hidden=true;document.body.classList.remove('streaming');if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl='';if(!key)return;
+  try{const r=await fetch('/api/cover?'+key,{headers:{'X-Playroom-Token':token}});if(!r.ok)return;const blob=await r.blob();if(key!==coverKey)return;coverUrl=URL.createObjectURL(blob);img.src=coverUrl;img.hidden=false;document.body.classList.toggle('streaming',!state.currentId)}catch{}
+}
+
 // ---- render everything from the latest state
 function render(){
-  const connected=state.connected,prep=state.preparation||{};
+  const connected=state.connected,prep=state.preparation||{},onMac=(state.rooms||[]).some(r=>r.local),blocked=connected&&onMac&&['blocked','offline'].includes(state.discovery);
+  renderSource();setup.update();
   $('#preparation').hidden=!prep.active&&!prep.error;
   $('#preparationTitle').textContent=prep.error?'Playback needs attention':'Preparing '+(prep.title||'audio');
   $('#preparationProgress').hidden=!prep.active;$('#preparationProgress').value=prep.progress||0;
@@ -490,11 +552,11 @@ function render(){
   renderVideo();
   if(document.activeElement!==$('#videoOffset'))$('#videoOffset').value=state.videoOffset||0;
   $('#connection').classList.toggle('online',!!connected);
-  $('#connection span').textContent=finding?'Finding…':connected?'Connected':'Reconnect';
+  $('#connection span').textContent=finding?'Finding…':connected?onMac?'This Mac':'Connected':'Reconnect';
   $('#connection').disabled=finding;
-  $('#connectionHelp').hidden=!!connected&&!finding;
-  $('#connectionTitle').textContent=finding?'Finding nearby Sonos…':'Let’s connect';
-  $('#connectionCopy').textContent=finding?'Checking the speakers on this Wi-Fi.':findingError||'Join the same Wi-Fi as your Sonos. We’ll connect automatically.';
+  $('#connectionHelp').hidden=!!connected&&!finding&&!blocked;
+  $('#connectionTitle').textContent=finding?'Finding nearby Sonos…':blocked?'Playing through this Mac':'Let’s connect';
+  $('#connectionCopy').textContent=finding?'Checking the speakers on this Wi-Fi.':blocked?(state.discovery==='blocked'?'To reach your Sonos, turn on Local Network for Play Room in System Settings › Privacy & Security.':'This Mac is not on a network. Join your Wi-Fi to reach your Sonos.'):findingError||'Join the same Wi-Fi as your Sonos. We’ll connect automatically.';
   for(const id of ['reconnect','findSpeakers']){$('#'+id).disabled=finding;$('#'+id).textContent=finding?'Finding speakers…':id==='reconnect'?'Find speakers again':'Find speakers'}
   const here=(state.rooms||[]).filter(r=>playingRooms().includes(r.id)).map(r=>r.name),where=connected?(here.join(' + ')||'Choose a room'):'Not connected';
   $('#roomName').textContent=roomTarget?'Moving the music…':where;
@@ -506,8 +568,9 @@ function render(){
   $('#mute').innerHTML=icon(state.muted?'mute':'volume');$('#mute').setAttribute('aria-label',state.muted?'Unmute':'Mute');
   for(const id of ['play','miniPlay']){$('#'+id).innerHTML=icon(state.playing?'pause':'play');$('#'+id).setAttribute('aria-label',state.playing?'Pause':'Play');$('#'+id).disabled=!connected}
   const title=connected?state.title||'A little music?':'A little music?';
-  $('#playState').textContent=!connected?'READY WHEN YOU ARE':state.playing?'NOW PLAYING':'PAUSED';
-  $('#title').textContent=title;$('#miniTitle').textContent=connected&&state.currentId?title:'Nothing playing';
+  $('#playState').textContent=!connected||!state.source&&!state.playing?'READY WHEN YOU ARE':state.playing?'NOW PLAYING':'PAUSED';
+  $('#title').textContent=title;$('#miniTitle').textContent=connected&&(state.currentId||state.source)?title:'Nothing playing';
+  const by=connected?[state.artist,state.album].filter(Boolean).join(' · '):'';$('#artistLine').textContent=by;$('#artistLine').hidden=!by;renderCover(connected?state.cover||'':'');
   setSlider($('#seek'),state.position||0,state.duration||1);$('#seek').disabled=!connected||!state.duration;
   if(!editing.has($('#seek')))$('#elapsed').textContent=clock(state.position);$('#duration').textContent=clock(state.duration);
   for(const id of ['previous','next','back','forward','jumpGo'])$('#'+id).disabled=!connected||(['previous','next'].includes(id)&&!!prep.active);

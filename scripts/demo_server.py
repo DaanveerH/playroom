@@ -5,7 +5,7 @@
 Serves the real web/ files. Speakers, music and the spectrum are made up here (a synthetic
 124 BPM beat), so nothing touches a real Sonos and no music files are needed.
 """
-import argparse,json,math,random,sys,time,threading,urllib.parse
+import argparse,hashlib,json,math,random,struct,sys,time,threading,urllib.parse,zlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 
@@ -27,12 +27,29 @@ def spectrum():
             out[c*BANDS+b]=max(0,min(255,int(40+v*170)))
     return bytes(out)
 
+SCENES=('none','blocked','offline','one','six','same','two')
+def scene(name):
+    """Homes to try setup with: no speakers, one room, six rooms, two rooms with one name."""
+    names={'one':['Studio'],'six':['Living Room','Kitchen','Bedroom','Office','Bathroom','Hallway'],'same':['Bedroom','Bedroom']}.get(name)
+    if name in ('none','blocked','offline'):return [{'id':'this-mac','name':'This Mac','coordinator':'this-mac','local':True,'volume':60,'bass':0,'treble':0,'loudness':False,'online':True,'calibrated':False,'trueplay':False}]
+    return [{'id':f'R{i}','name':n,'coordinator':'R0','volume':30,'bass':0,'treble':0,'loudness':True,'online':True,'calibrated':False,'trueplay':False} for i,n in enumerate(names)] if names else None
+
+def cover():
+    """A made-up record sleeve, as a PNG."""
+    n=240;rows=b''.join(b'\0'+bytes(v for x in range(n) for v in ((235,120+x//4,60) if (x-120)**2+(y-110)**2<3600 else (24,30+y//5,58+y//4))) for y in range(n))
+    chunk=lambda kind,data:struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
+
 class Demo:
-    def __init__(self,plan):
+    def __init__(self,plan,setup=None):
         self.start=time.time()-1312;self.position=1312;self.volume=34;self.playing=True
         self.rooms=[{'id':'LIV','name':'Living Room','coordinator':'LIV','volume':34,'bass':8,'treble':1,'loudness':True,'online':True,'calibrated':False,'trueplay':False},
                     {'id':'BED','name':'Bedroom','coordinator':'BED','volume':22,'bass':0,'treble':0,'loudness':True,'online':True,'calibrated':True,'trueplay':True,'pair':{'left':'L','right':'R'},'side':'both'}]
-        self.leader='LIV';self.spectrum=spectrum()
+        self.setup='new' if setup else 'done';self.discovery=setup if setup in ('none','blocked','offline') else 'found'
+        self.rooms=scene(setup) or self.rooms;self.song=None;self.leader=self.rooms[0]['coordinator'];self.spectrum=spectrum();self.spotify={'installed':True,'connected':False,'ready':False,'waiting':False,'url':'','name':'','error':''}
+        self.spotify_items=[{'uri':'spotify:track:0000000000000000000001','kind':'track','title':'Golden Hour Drive','meta':'The Example Band · Coastlines','duration':214},
+                            {'uri':'spotify:album:0000000000000000000002','kind':'album','title':'Coastlines','meta':'The Example Band · album','duration':0},
+                            {'uri':'spotify:playlist:000000000000000000003','kind':'playlist','title':'Sunday Morning','meta':'Spotify · playlist','duration':0}]
         self.library=[{'id':'a','title':'Sunset Session (Live)','folder':'Live Sets','format':'MP4','hasVideo':True},
                       {'id':'b','title':'Warehouse Morning Mix','folder':'Live Sets','format':'M4A','hasVideo':False},
                       {'id':'c','title':'Rooftop, Side B','folder':'Downloads','format':'MP3','hasVideo':False},
@@ -42,7 +59,7 @@ class Demo:
         self.carols=musicbox.catalogue();self.queue=[];self.current=self.library[0]
 
     def play(self,row):
-        self.current=next(r for r in self.library+self.carols if r['id']==row['id']);self.start=time.time();self.position=0;self.playing=True
+        self.current=next(r for r in self.library+self.carols if r['id']==row['id']);self.song=None;self.start=time.time();self.position=0;self.playing=True
 
     def state(self):
         if self.playing:
@@ -51,11 +68,12 @@ class Demo:
                 if self.queue:self.play(self.queue.pop(0))
                 else:self.position=0;self.playing=False
         names=[r['name'] for r in self.rooms if r['coordinator']==self.leader]
-        return {'connected':True,'error':None,'rooms':self.rooms,'layout':self.layout,'queue':[{k:r[k] for k in ('key','id','title')} for r in self.queue],
+        song=self.song;extra={'source':'spotify','title':song['title'],'artist':song['meta'].split(' · ')[0],'album':song['meta'].split(' · ')[-1],'cover':'demo','currentId':None,'hasVideo':False,'duration':song['duration'] or 200,'bookmarks':[]} if song else {}
+        return {**{'source':'local','artist':'','album':'','cover':'','setup':self.setup,'discovery':self.discovery,'scanning':False,'tools':{'ffmpeg':True,'ytdlp':True},'connected':True,'error':None,'rooms':self.rooms,'layout':self.layout,'queue':[{k:r[k] for k in ('key','id','title')} for r in self.queue],
                 'selected':[r['id'] for r in self.rooms if r['coordinator']==self.leader],'groupNames':names,'leader':self.leader,
                 'title':self.current['title'],'currentId':self.current['id'],'hasVideo':self.current['hasVideo'],'position':self.position,'duration':LENGTH,
                 'playing':self.playing,'volume':self.volume,'muted':False,'bookmarks':[{'name':'Drop','time':1500}],'updated':time.time(),'busy':'',
-                'preparation':{'active':False},'video':{'active':False},'videoOffset':0,'libraryCount':len(self.library),'download':{'active':False}}
+                'preparation':{'active':False},'video':{'active':False},'videoOffset':0,'libraryCount':len(self.library),'download':{'active':False},'spotify':self.spotify},**extra}
     def act(self,a):
         name=a.get('action')
         if name=='group':
@@ -87,6 +105,15 @@ class Demo:
         elif name in ('next','previous'):
             playlist=self.carols if self.current in self.carols else self.library
             self.play(playlist[(playlist.index(self.current)+(1 if name=='next' else -1))%len(playlist)])
+        if name=='spotifyLogin':self.spotify.update(connected=True,ready=True,name='Demo listener');return {'ok':True}
+        if name=='spotifyDisconnect':self.spotify.update(connected=False,ready=False);return {'message':'Spotify disconnected.'}
+        if name=='spotifyPlay':
+            self.song=next((s for s in self.spotify_items if s['uri']==a.get('uri')),self.spotify_items[0]);self.start=time.time();self.position=0;self.playing=True
+        if name=='setup':self.setup=a['value']
+        if name=='drawHome':
+            self.plan=blueprint.compose(a['rooms']);self.layout={r['sonos']:{'place':p['id'],'first':'left'} for r,p in zip(a['rooms'],self.plan['rooms']) if r.get('sonos')}
+        if name=='editRoom':self.plan=blueprint.edit(self.plan,a)
+        if name=='spotifyPlay':return {'message':'Playing on Living Room from Spotify.'}
         if name=='volume':
             room=next((r for r in self.rooms if r['id']==a.get('id')),None)
             if room:room['volume']=a['value']
@@ -96,8 +123,8 @@ class Demo:
         if name=='side':next(r for r in self.rooms if r['id']==a['id'])['side']=a['side']
         return {'ok':True}
 
-def serve(port,plan):
-    demo=Demo(plan);lock=threading.Lock()
+def serve(port,plan,setup=None):
+    demo=Demo(plan,setup);lock=threading.Lock()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def send(self,raw,kind,extra=None):
@@ -107,17 +134,19 @@ def serve(port,plan):
         def json(self,data):self.send(json.dumps(data).encode(),'application/json')
         def do_GET(self):
             path=self.path.split('?')[0]
-            if path in ('/','/index.html','/app.js','/stage.js','/season.js','/arrange.js','/home.js','/style.css'):
+            if path in ('/','/index.html','/app.js','/stage.js','/season.js','/arrange.js','/setup.js','/home.js','/style.css'):
                 f=ROOT/'web'/('index.html' if path=='/' else path[1:])
                 if not f.is_file():return self.send_error(404)
                 return self.send(f.read_bytes(),{'.html':'text/html','.js':'application/javascript','.css':'text/css'}[f.suffix])
             if path=='/api/state':
                 with lock:data=demo.state()
                 return self.json(data)
+            if path=='/api/cover':return self.send(cover(),'image/png')
             if path=='/api/home':return self.json(demo.plan)
             if path=='/api/library':
                 q=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('q',[''])[0].lower()
                 return self.json({'items':[r for r in demo.library if q in (r['title']+' '+r['folder']).lower()],'musicBox':demo.carols})
+            if path=='/api/spotify/search':return self.json({'items':demo.spotify_items})
             if path=='/api/spectrum':return self.send(demo.spectrum,'application/octet-stream',{'X-Spectrum':json.dumps({'rate':RATE,'bands':BANDS,'columns':LENGTH*RATE,'duration':LENGTH})})
             self.send_error(404)
         def do_POST(self):
@@ -140,5 +169,6 @@ if __name__=='__main__':
     parser.add_argument('--port',type=int,default=8790)
     parser.add_argument('--blueprint',type=Path,default=ROOT/'examples/blueprints/loft.json')
     parser.add_argument('--starter',action='store_true',help='Furnish the pretend speaker rooms automatically')
+    parser.add_argument('--setup',choices=SCENES,help='Start as a first run, with these pretend speakers')
     args=parser.parse_args()
-    serve(args.port,None if args.starter else blueprint.normalize(json.loads(args.blueprint.read_text())))
+    serve(args.port,None if args.starter or args.setup else blueprint.normalize(json.loads(args.blueprint.read_text())),args.setup)

@@ -1,6 +1,7 @@
 import os,atexit,math
 import unittest,tempfile,threading,urllib.request,urllib.error,json,subprocess,time
 from pathlib import Path
+import unittest.mock,urllib.parse
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 _data=tempfile.TemporaryDirectory()
@@ -340,7 +341,105 @@ class DistributionTests(unittest.TestCase):
             for headers,expected in cases:
                 self.assertEqual(server.Handler.allowed(SimpleNamespace(headers=headers)),expected)
 
-if __name__=='__main__':unittest.main()
+class SpotifyTests(unittest.TestCase):
+    """The Spotify client is a stand-in on a local port: tests never reach Spotify or change real speakers."""
+    SONG='spotify:track:abcdefghij0123456789AB';ALBUM='spotify:album:abcdefghij0123456789AB'
+    def setUp(self):
+        import spotify
+        from http.server import BaseHTTPRequestHandler
+        self.spotify=spotify;self.asked=[];self.answers={};test=self
+        class Client(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def reply(self):
+                n=int(self.headers.get('Content-Length',0));body=json.loads(self.rfile.read(n)) if n else None
+                path,_,query=self.path.partition('?');test.asked.append((path,body if body is not None else query))
+                answer=test.answers.get(path);code=answer if isinstance(answer,int) else 200 if answer is not None else 204
+                raw=json.dumps(answer).encode() if code==200 else b''
+                self.send_response(code);self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+            do_GET=do_POST=reply
+        self.http=ThreadingHTTPServer(('127.0.0.1',0),Client);threading.Thread(target=self.http.serve_forever,daemon=True).start()
+        self.dir=tempfile.TemporaryDirectory();self.client=spotify.Spotify(Path(self.dir.name)/'spotify');self.client.port=self.http.server_port
+        self.addCleanup(self.dir.cleanup);self.addCleanup(self.http.server_close);self.addCleanup(self.http.shutdown)
+    def sign_in(self):
+        self.client.folder.mkdir(exist_ok=True);(self.client.folder/'state.json').write_text('{"credentials":{"username":"u","data":"abc"}}');self.client.wanted=True
+    def test_sign_in_link_then_connected(self):
+        self.client.wanted=True;self.answers={'/auth/code':{'url':'https://spotify.com/pair?code=X','code':'X'},'/':{'playback_ready':False}};self.client.look()
+        s=self.client.status();self.assertEqual((s['waiting'],s['connected'],s['url']),(True,False,'https://spotify.com/pair?code=X'))
+        self.sign_in();self.answers={'/':{'playback_ready':True},'/status':{'username':'listener'}};self.client.look()
+        s=self.client.status();self.assertEqual((s['waiting'],s['connected'],s['url'],s['name']),(False,True,'','listener'))
+        for bad in ('https://spotify.com.evil.example/pair','http://spotify.com/pair','https://evilspotify.com/'):
+            self.answers={'/auth/code':{'url':bad}};self.client.look();self.assertEqual(self.client.url,'')
+    def test_client_is_private_restarted_and_stopped(self):
+        """Runs a stand-in program in place of go-librespot."""
+        tool=Path(self.dir.name)/'go-librespot';tool.write_text('#!/bin/sh\nexec sleep 60\n');tool.chmod(0o755)
+        with patch.object(self.spotify,'find_tool',return_value=str(tool)):
+            self.client.launch();process=self.client.process
+            self.assertEqual(oct(self.client.folder.stat().st_mode&0o777),'0o700')
+            config=(self.client.folder/'config.yml').read_text();self.assertIn('"address": "127.0.0.1"',config);self.assertIn('zeroconf_enabled: false',config)
+            self.client.stop();self.assertIsNotNone(process.poll());self.assertFalse((self.client.folder/'pid').exists())
+    def test_missing_client_says_what_to_install(self):
+        with patch.object(self.spotify,'find_tool',return_value=None):
+            with self.assertRaisesRegex(self.spotify.SpotifyError,'brew install go-librespot'):self.client.start()
+            self.assertFalse(self.client.status()['installed'])
+    def test_disconnect_forgets_the_sign_in(self):
+        self.sign_in();self.client.disconnect();self.assertFalse(self.client.signed_in());self.assertFalse(self.client.status()['connected'])
+    def test_search_and_library(self):
+        with self.assertRaisesRegex(self.spotify.SpotifyError,'Connect'):self.client.search('song')
+        self.sign_in();self.answers={'/search/tracks':{'items':[{'uri':self.SONG,'name':'Song','artist_names':['Band'],'album_name':'Record','duration':200000,'image_url':'https://i.scdn.co/image/a'}]},
+            '/search/albums':{'items':[{'uri':self.ALBUM,'name':'Record','artist_names':['Band'],'year':2020,'image_url':'https://evil.example/x'}]},'/search/playlists':500,
+            '/library/playlists':{'items':[{'uri':'spotify:playlist:abcdefghij0123456789AB','name':'Mine','owner_username':'u','length':12,'image_url':None}]}}
+        items=self.client.search('song');self.assertEqual([i['kind'] for i in items],['track','album'])   # one failed kind does not hide the rest
+        self.assertEqual((items[0]['meta'],items[0]['duration'],items[0]['image']),('Band · Record',200,'https://i.scdn.co/image/a'));self.assertIsNone(items[1]['image'])
+        self.assertEqual([i['title'] for i in self.client.library()],['Liked Songs','Mine'])
+        self.answers={k:500 for k in ('/search/tracks','/search/albums','/search/playlists')}
+        with self.assertRaisesRegex(self.spotify.SpotifyError,'brew upgrade'):self.client.search('song')
+    def test_queue_metadata_uses_linked_account(self):
+        uri,didl=self.spotify.queue_metadata(self.ALBUM,2311)
+        self.assertTrue(uri.startswith('x-rincon-cpcontainer:1004206c'));self.assertIn('SA_RINCON2311_X_#Svc2311-0-Token',didl)
+        with self.assertRaises(ValueError):self.spotify.queue_metadata('https://evil.example',2311)
+    def play(self,uri,soap,config=None):
+        import server
+        room={'id':'a','ip':'192.0.2.2','coordinator':'a','name':'Living Room'}
+        with patch.object(server,'leader',return_value=room),patch.object(server,'music',self.client),patch.object(server,'soap',side_effect=soap) as calls,patch.object(server,'save'),patch.object(server,'config',{} if config is None else config):
+            try:return server.play_spotify(uri),calls.call_args_list
+            finally:
+                for t in threading.enumerate():
+                    if getattr(t,'_target',None) is server.enqueue_rest:t.join(5)
+    def test_sonos_plays_it_without_clearing_your_queue(self):
+        config={};_,calls=self.play(self.SONG,lambda ip,service,action,**a:{'FirstTrackNumberEnqueued':'8'} if action=='AddURIToQueue' else {},config)
+        self.assertEqual([c.args[2] for c in calls],['AddURIToQueue','SetAVTransportURI','Seek','Play']);self.assertEqual(calls[2].kwargs['Target'],8);self.assertEqual(config['spotifyService'],2311)
+    def test_other_region_is_tried_then_connect_then_explained(self):
+        def european(ip,service,action,**a):
+            if action=='AddURIToQueue' and 'SA_RINCON2311_' in a['EnqueuedURIMetaData']:raise RuntimeError('800')
+            return {}
+        config={};self.play(self.SONG,european,config);self.assertEqual(config['spotifyService'],3079)
+        def refuse(*a,**k):raise RuntimeError('800')
+        with self.assertRaisesRegex(RuntimeError,'Sonos app'):self.play(self.SONG,refuse)
+        self.sign_in();self.answers={'/connect/devices':{'devices':[{'id':'dev','name':'Living Room','is_self':False,'is_offline':False}]}}
+        self.play(self.SONG,refuse);self.assertEqual(self.asked[-1],('/connect/command',{'device_id':'dev','endpoint':'play','uri':self.SONG}))
+    def test_liked_songs_play_first_and_fill_in(self):
+        self.sign_in();uris=[f'spotify:track:abcdefghij01234567{i:04}' for i in range(5)];self.answers={'/context/tracks':{'ready':True,'tracks':[{'uri':u} for u in uris+['spotify:local:x']]}}
+        _,calls=self.play(self.spotify.LIKED,lambda *a,**k:{});self.assertEqual([c.args[2] for c in calls].count('AddURIToQueue'),5)
+    def test_this_mac_controls_spotify_and_goes_back_to_files(self):
+        import local
+        mac=local.Mac();self.sign_in();self.answers={'/status':{'paused':False,'stopped':False,'buffering':False,'track':{'uri':self.SONG,'name':'A & B','artist_names':['Band'],'album_name':'R','album_cover_url':'https://i.scdn.co/image/a','position':3000,'duration':200000}}}
+        self.client.play_here(self.SONG,40);mac.tune_in(self.client)
+        pos=mac.soap('GetPositionInfo');import server;self.assertEqual(server.playing_now(pos,'this-mac'),{'title':'A & B','artist':'Band','album':'R','cover':'https://i.scdn.co/image/a'})
+        self.assertEqual((pos['RelTime'],pos['TrackDuration'],mac.soap('GetTransportInfo')),('00:00:03','00:03:20',{'CurrentTransportState':'PLAYING'}))
+        mac.soap('Seek',Target='00:01:00');self.assertEqual(self.asked[-1],('/player/seek',{'position':60000}))
+        mac.soap('SetVolume',DesiredVolume=20);self.assertEqual(self.asked[-1],('/player/volume',{'volume':20}))
+        self.assertFalse(mac.tick({},True)['active']);self.assertEqual(mac.radio,self.client)
+        mac.tick({},False);self.assertIsNone(mac.radio);self.assertEqual(self.asked[-1][0],'/player/stop')
+    def test_a_refused_play_on_this_mac_is_explained(self):
+        self.sign_in();self.answers={'/status':{'stopped':True,'track':None}}
+        with patch.object(self.spotify.time,'monotonic',side_effect=[0,1,9]),patch.object(self.spotify.time,'sleep'):
+            with self.assertRaisesRegex(self.spotify.SpotifyError,'did not let this Mac'):self.client.play_here(self.SONG,40)
+    def test_cover_is_fetched_from_the_speaker_only_by_the_server(self):
+        import server
+        pos={'TrackMetaData':'<DIDL-Lite xmlns:u="urn:x"><item><u:albumArtURI>/getaa?s=1</u:albumArtURI></item></DIDL-Lite>'}
+        self.assertEqual(server.playing_now(pos,'192.0.2.2')['cover'],'http://192.0.2.2:1400/getaa?s=1')
+        self.assertEqual(server.playing_now({'TrackMetaData':'NOT_IMPLEMENTED'},'192.0.2.2')['title'],'')
+        self.assertEqual(server.playing_now({'TrackMetaData':pos['TrackMetaData'].replace('/getaa?s=1','file:///etc/passwd')},'192.0.2.2')['cover'],'')
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):
@@ -495,7 +594,8 @@ class FurnitureTests(unittest.TestCase):
         for update in ({'kind':'couch'},{'kind':[]},{'at':[1]},{'turn':False},{'turn':float('inf')},
                        {'size':[3]},{'size':[0,1]},{'at':[0,10**400]}):
             with self.assertRaisesRegex(b.BlueprintError,'Furniture'):b.normalize({**data,'furniture':[{**data['furniture'][0],**update}]})
-        with self.assertRaisesRegex(b.BlueprintError,'model'):b.normalize({**data,'speakers':[{**data['speakers'][0],'model':'unknown'}]})
+        self.assertEqual(b.normalize({**data,'speakers':[{**data['speakers'][0],'model':'era-300'}]})['speakers'][0]['model'],'era-300')
+        with self.assertRaisesRegex(b.BlueprintError,'model'):b.normalize({**data,'speakers':[{**data['speakers'][0],'model':5}]})
 
     def test_starters_fit_and_leave_each_other_clear(self):
         import blueprint as b
@@ -653,6 +753,127 @@ class ControllerHTTPTests(unittest.TestCase):
                 request(a={**action,'keep':False});self.assertNotIn('layout',s.config)
             finally:http.shutdown()
 
+class FirstRunTests(unittest.TestCase):
+    """What someone new meets: no settings, no speakers, no FFmpeg, and rooms of every kind."""
+    def import_fresh(self,files=(),path=None):
+        with tempfile.TemporaryDirectory() as directory:
+            for name in files:(Path(directory)/name).write_text('{}')
+            env={**os.environ,'PLAYROOM_DATA_DIR':directory}
+            if path is not None:env['PATH']=path
+            code="import shutil,json;real=shutil.which;"+("shutil.which=lambda *a,**k:None;" if path is not None else "")+"import server as s;s.save();print(json.dumps([s.setup_state(),json.loads(s.CONFIG.read_text())['setup']]))"
+            return json.loads(subprocess.check_output([__import__('sys').executable,'-c',code],env=env,cwd=Path(__file__).parent,stderr=subprocess.DEVNULL))
+    def test_setup_shows_only_on_a_first_run_and_survives_the_first_save(self):
+        self.assertEqual(self.import_fresh()[1],'new')
+        for existing in (['settings.json'],['home.json']):self.assertEqual(self.import_fresh(existing)[1],'done')
+    def test_opens_without_ffmpeg_and_explains_it_when_playing(self):
+        state,_=self.import_fresh(path='/usr/bin:/bin');self.assertEqual(state['tools'],{'ffmpeg':False,'ytdlp':False})
+        import server
+        with patch.object(library,'find_tool',return_value=None),patch.object(server,'track',return_value={'title':'A'}):
+            with self.assertRaisesRegex(RuntimeError,'brew install ffmpeg'):server.start_playback('a')
+    def test_refused_network_falls_back_to_this_mac_and_recovers(self):
+        import server as s,errno
+        config={'known':[],'selected':[],'leader':None,'places':{}}
+        with patch.object(s,'config',config),patch.object(s,'devices',[]),patch.object(s,'save'),patch.object(s,'discovery','searching'):
+            for code,expected in ((errno.EHOSTUNREACH,'blocked'),(errno.ENETUNREACH,'offline')):
+                with patch.object(s,'discover',side_effect=OSError(code,'refused')):s.refresh_devices(force=True)
+                self.assertEqual(s.discovery,expected);self.assertTrue(s.on_mac())
+            home=[{'id':'home','name':'Den','ip':'192.0.2.9','coordinator':'home'}]
+            with patch.object(s,'discover',return_value=['192.0.2.9']),patch.object(s,'topology',return_value=home):s.refresh_devices(force=True)
+            self.assertEqual(s.discovery,'found');self.assertFalse(s.on_mac())
+    def test_a_queue_survives_the_first_scan(self):
+        import server as s
+        with patch.object(s,'config',{'queue':[{'key':'k','id':'later'}]}),patch.object(s,'rows',[]),patch.object(s,'scanning',True),patch.object(s,'save'):
+            s.advance();self.assertEqual(len(s.config['queue']),1)
+            with self.assertRaisesRegex(ValueError,'Still finding'):s.queue_action('queueClear',{})
+    def test_same_and_non_latin_names_get_their_own_places(self):
+        import server as s,blueprint as b
+        rooms=[{'id':'a','name':'Bedroom'},{'id':'b','name':'Bedroom'},{'id':'c','name':'\u5bdd\u5ba4'},{'id':'d','name':'\u53a8\u623f'}];plan=b.automatic(rooms)
+        self.assertEqual(len(plan['rooms']),4)
+        with patch.object(s,'load_home',return_value=plan),patch.object(s,'config',{}):
+            self.assertEqual(len({v['place'] for v in s.layout(rooms).values()}),4)
+        with patch.object(s,'load_home',return_value=plan),patch.object(s,'config',{'layout':{'a':{'place':''}}}):self.assertEqual(s.layout(rooms)['a']['place'],'')
+
+class DrawHomeTests(unittest.TestCase):
+    def setUp(self):
+        import blueprint;self.b=blueprint
+    def test_every_type_size_and_shape_fits_and_leaves_furniture_clear(self):
+        b=self.b
+        for kind in b.TYPES:
+            for size in b.SIZES:
+                for shape in b.SHAPES:
+                    for speakers in (0,1,2):
+                        plan=b.compose([{'type':kind,'size':size,'shape':shape,'speakers':speakers}]);poly=plan['rooms'][0]['poly'];used=[]
+                        self.assertEqual(len(plan['speakers']),speakers)
+                        for f in plan['furniture']+plan['speakers']:
+                            x,y=f['at'][:2];w,d=f['size'][:2]
+                            if f.get('turn',0)%180:w,d=d,w
+                            for i,j in ((-1,-1),(1,-1),(1,1),(-1,1)):self.assertTrue(b.inside(x+i*w/2,y+j*d/2,poly),(kind,size,shape,f))
+                            for a,c,u,v in used:self.assertTrue(abs(a-x)>=(w+u)/2 or abs(c-y)>=(d+v)/2,(kind,size,shape,f))
+                            used.append((x,y,w,d))
+    def test_rooms_wrap_into_rows_without_overlapping(self):
+        plan=self.b.compose([{'type':'bedroom','shape':s} for s in ('regular','corner','long','regular','long','corner')])
+        boxes=[(min(p[0] for p in r['poly']),min(p[1] for p in r['poly']),max(p[0] for p in r['poly']),max(p[1] for p in r['poly'])) for r in plan['rooms']]
+        self.assertEqual(len({r['id'] for r in plan['rooms']}),6);self.assertGreater(len({v[1] for v in boxes}),1)
+        for i,a in enumerate(boxes):
+            for c in boxes[:i]:self.assertTrue(a[0]>=c[2] or c[0]>=a[2] or a[1]>=c[3] or c[1]>=a[3])
+    def test_bad_answers_are_refused(self):
+        for bad in (None,[],[{}]*41,[{'type':'cave'}],[{'size':'huge'}],[{'shape':'star'}],[{'speakers':3}],[{'speakers':True}],['x']):
+            with self.assertRaises(self.b.BlueprintError):self.b.compose(bad)
+    def test_metres(self):
+        feet=self.b.normalize({'units':'m','wall':1,'view':{'turn':18},'rooms':[{'name':'Den','rect':[0,0,3.048,6.096]}],'furniture':[{'kind':'sofa','at':[1.524,1.524],'turn':90}]})
+        self.assertEqual(feet['rooms'][0]['poly'][2],[10.0,20.0]);self.assertEqual(feet['furniture'][0]['turn'],90);self.assertEqual(feet['view']['turn'],18);self.assertEqual(feet['furniture'][0]['at'],[5.0,5.0])
+        with self.assertRaisesRegex(self.b.BlueprintError,'Units'):self.b.normalize({'units':'cm','rooms':[{'rect':[0,0,1,1]}]})
+    def test_growing_a_room_moves_its_neighbours_and_their_things(self):
+        b=self.b;plan=b.compose([{'type':'living','speakers':1},{'type':'bedroom','speakers':2}]);grown=b.edit(plan,{'op':'resize','id':'living-room','axis':'width','value':20})
+        self.assertEqual(max(p[0] for p in grown['rooms'][0]['poly']),20);self.assertEqual(min(p[0] for p in grown['rooms'][1]['poly']),20)
+        for key in ('furniture','speakers'):
+            for before,after in zip(plan[key],grown[key]):
+                room=next(i for i,r in enumerate(plan['rooms']) if b.inside(*before['at'][:2],r['poly']))
+                self.assertTrue(b.inside(*after['at'][:2],grown['rooms'][room]['poly']))
+        with self.assertRaises(b.BlueprintError):b.edit(plan,{'op':'resize','id':'living-room','axis':'width','value':1})
+    def test_adding_and_removing_a_room(self):
+        b=self.b;plan=b.compose([{'type':'living','speakers':1}]);more=b.edit(plan,{'op':'add','type':'bedroom','name':'Guest','speakers':2})
+        self.assertEqual([r['id'] for r in more['rooms']],['living-room','guest']);self.assertEqual(len(more['speakers']),3)
+        self.assertEqual(b.edit(more,{'op':'add','type':'bedroom','name':'Guest'})['rooms'][-1]['name'],'Guest 2')
+        less=b.edit(more,{'op':'remove','id':'guest'});self.assertEqual(less['furniture'],plan['furniture']);self.assertEqual(less['speakers'],plan['speakers'])
+        with self.assertRaisesRegex(b.BlueprintError,'at least one'):b.edit(less,{'op':'remove','id':'living-room'})
+        with self.assertRaisesRegex(b.BlueprintError,'own walls'):b.edit(b.normalize({'rooms':[{'rect':[0,0,5,5]}],'walls':[]}),{'op':'remove','id':'room-1'})
+    def test_drawing_matches_sonos_rooms_and_a_failure_changes_nothing(self):
+        import server as s
+        with tempfile.TemporaryDirectory() as directory,patch.object(s,'HOME',Path(directory)/'home.json'),patch.object(s,'config',{'layout':{'a':{'place':'old'}}}),patch.object(s,'devices',[{'id':'a'},{'id':'b'}]):
+            rooms=[{'name':'Bedroom','type':'bedroom','sonos':'a'},{'name':'Bedroom','type':'bedroom','sonos':'b'},{'name':'Hall','type':'hallway','sonos':'unknown'}]
+            with patch.object(s,'save',side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):s.draw_home([{'type':'cave'}] and rooms)
+            with patch.object(s,'save'):
+                s.config['layout']={'a':{'place':'old'}};s.HOME.unlink(missing_ok=True)
+                with self.assertRaises(ValueError):s.draw_home([{'type':'cave'}])
+                self.assertEqual(s.config['layout'],{'a':{'place':'old'}});self.assertFalse(s.HOME.exists())
+                s.draw_home(rooms);self.assertEqual({k:v['place'] for k,v in s.config['layout'].items()},{'a':'bedroom','b':'bedroom-2'})
+    def test_examples_are_valid(self):
+        for path in (Path(__file__).parent/'examples/blueprints').glob('*.json'):self.assertTrue(self.b.normalize(json.loads(path.read_text()))['rooms'],path)
+
+class IdentityTests(unittest.TestCase):
+    def test_a_fork_changes_one_file(self):
+        """Everything that could collide with the original app follows app.json."""
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);here=Path(__file__).parent
+            for f in here.glob('*.py'):shutil.copy(f,root)
+            (root/'app.json').write_text(json.dumps({'name':'Fork Box','id':'com.example.forkbox','author':'A','version':'1.2.3','control_port':9001,'audio_port':9002}))
+            env={k:v for k,v in os.environ.items() if k!='PLAYROOM_DATA_DIR'};env['HOME']=directory
+            out=json.loads(subprocess.check_output([__import__('sys').executable,'-c',"import json,install,media,downloads;i=install.bundle_info();print(json.dumps([str(media.STORE),str(downloads.FOLDER),install.LABEL,i['CFBundleName'],i['CFBundleIdentifier'],i['ControlPort'],media.AUDIO_PORT]))"],env=env,cwd=root))
+            self.assertEqual(out,[directory+'/Library/Application Support/Fork Box',directory+'/Music/Fork Box Downloads','com.example.forkbox.media','Fork Box','com.example.forkbox',9001,9002])
+    def test_bad_identity_is_refused(self):
+        import identity
+        for change in ({'name':'../x'},{'name':'a/b'},{'id':'nope'},{'control_port':80},{'control_port':8775},{'version':'one'}):
+            with self.assertRaises(ValueError):identity.check({**identity.APP,**change})
+    def test_page_scripts_are_served_by_app_and_demo(self):
+        import re
+        here=Path(__file__).parent;scripts=re.findall(r'src="(/[a-z]+\.js)"',(here/'web/index.html').read_text());self.assertIn('/app.js',scripts)
+        for name in scripts:
+            self.assertTrue((here/'web'/name[1:]).is_file(),name)
+            for server in ('server.py','scripts/demo_server.py'):self.assertIn("'"+name+"'",(here/server).read_text())
+
 class MusicBoxTests(unittest.TestCase):
     def test_every_bar_and_duration(self):
         import musicbox as m
@@ -691,7 +912,7 @@ class MusicBoxTests(unittest.TestCase):
             self.assertEqual(json.loads(library.REGISTRY.read_text())[s.config['route']],str(path))
             self.assertEqual(s.config['current']['title'],'Silent Night')
             self.assertNotIn('path',s.config['current'])
-    def test_encoded_music_box(self):
+    def check_encoded(self,row):
         """Measure the final stereo AAC. Compare the opening eight notes to the written part."""
         import musicbox as m,math
         from array import array
@@ -702,24 +923,29 @@ class MusicBoxTests(unittest.TestCase):
             for v in samples:p,q=k*p-q+v,p
             return p*p+q*q-k*p*q
         with tempfile.TemporaryDirectory() as root,patch.object(library,'STORE',Path(root)):
-            for row in m.catalogue():
-                with self.subTest(title=row['title']):
-                    path=Path(root)/'musicbox'/(row['id']+'.m4a')
-                    m.render({**row,'path':str(path)},lambda n:None)
-                    def decode(*extra):
-                        return array('f',subprocess.check_output([library.FFMPEG,'-v','error','-i',str(path),*extra,'-f','f32le','-']))
-                    audio=decode()
-                    self.assertTrue(60<=len(audio)/88200<=120)
-                    self.assertTrue(.3<max(max(audio),-min(audio))<1)
-                    self.assertLess(max(map(abs,audio[:800]+audio[-800:])),.005)
-                    del audio
-                    samples=decode('-ac','1','-ar','8000','-t','20')
-                    song=m.SONGS[row['id']];tick=15/song[2];at=.06
-                    opening=[n for _,_,notes in m.bars(song) for n in notes if n[0]][:8]
-                    self.assertEqual(len(opening),8)
-                    for pitch,length in opening:
-                        x=samples[round((at+.01)*8000):round((at+min(.20,length*tick-.005))*8000)]
-                        window=[v*math.sin(math.pi*i/len(x))**2 for i,v in enumerate(x)]
-                        self.assertEqual(max(range(30,100),key=lambda n:power(window,n)),pitch)
-                        at+=length*tick
+            path=Path(root)/'musicbox'/(row['id']+'.m4a')
+            m.render({**row,'path':str(path)},lambda n:None)
+            def decode(*extra):
+                return array('f',subprocess.check_output([library.FFMPEG,'-v','error','-i',str(path),*extra,'-f','f32le','-']))
+            audio=decode()
+            self.assertTrue(60<=len(audio)/88200<=120)
+            self.assertTrue(.3<max(max(audio),-min(audio))<1)
+            self.assertLess(max(map(abs,audio[:800]+audio[-800:])),.005)
+            del audio
+            samples=decode('-ac','1','-ar','8000','-t','20')
+            song=m.SONGS[row['id']];tick=15/song[2];at=.06
+            opening=[n for _,_,notes in m.bars(song) for n in notes if n[0]][:8]
+            self.assertEqual(len(opening),8)
+            for pitch,length in opening:
+                x=samples[round((at+.01)*8000):round((at+min(.20,length*tick-.005))*8000)]
+                window=[v*math.sin(math.pi*i/len(x))**2 for i,v in enumerate(x)]
+                self.assertEqual(max(range(30,100),key=lambda n:power(window,n)),pitch)
+                at+=length*tick
             self.assertEqual(library.scan([root]),[])
+    def test_every_carol_is_measured(self):
+        import musicbox as m
+        self.assertEqual({'test_encoded_'+r['id'].replace('-','_') for r in m.catalogue()},{n for n in dir(self) if n.startswith('test_encoded_')})
+
+def _measured(row):return lambda self:self.check_encoded(row)
+import musicbox as _box
+for _row in _box.catalogue():setattr(MusicBoxTests,'test_encoded_'+_row['id'].replace('-','_'),_measured(_row))   # one test each, so they can run side by side

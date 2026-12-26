@@ -1,6 +1,6 @@
 """Local, loopback-only Sonos control. Audio is served separately by media.py.
 With no Sonos on the network, this Mac is the speaker (local.py)."""
-import os,re,json,time,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,logging,signal,sys
+import os,re,json,time,errno,secrets,threading,socket,subprocess,concurrent.futures,urllib.parse,urllib.request,hashlib,atexit,logging,signal,sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
@@ -10,15 +10,21 @@ import library,musicbox
 from video import NativeVideo
 import downloads
 import blueprint
+from identity import CONTROL_PORT,AUDIO_PORT
 import local
 from spectrum import Spectrum
+import spotify
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
 DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None, 'queue':[]}
+FRESH=not CONFIG.exists() and not (STORE/'home.json').exists()   # a first run: show setup
 config={**DEFAULTS,**(json.loads(CONFIG.read_text()) if CONFIG.exists() else {})}
+config.setdefault('setup','new' if FRESH else 'done')
 lock=threading.RLock();commands=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
 rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
 preparation={'active':False}
+discovery='searching'   # searching, found, none, blocked (Local Network is off) or offline
+scanning=False          # the first look through the music folders
 mac=local.Mac()
 carols=[{**r,'path':str(STORE/'musicbox'/(r['id']+'.m4a'))} for r in musicbox.catalogue()]
 transport_version=0  # Ignore poll samples spanning a manual transport change.
@@ -39,6 +45,7 @@ def set_queue(entries):
     save()
 
 def queue_action(name,a):
+    if scanning:raise ValueError('Still finding your music. Try again in a moment.')
     entries=queue_rows()
     if name=='queueAdd':
         identity=a.get('id')
@@ -57,7 +64,7 @@ def advance():
     """Start the head of up next. It leaves the list when it plays (play_file), so a failure loses nothing."""
     entries=queue_rows()
     if entries:return start_playback(entries[0]['id'],entry=entries[0]['key'])
-    if config.get('queue'):set_queue([])
+    if config.get('queue') and not scanning:set_queue([])
 
 def ran_out(before,after):
     # A playing local file reached its end, then the same transport reset to zero.
@@ -93,6 +100,7 @@ def start_playback(identity,with_video=False,entry=None):
     row=track(identity)
     if not row:raise ValueError('This file is no longer in your library. Refresh music.')
     if with_video and not row.get('videoPath'):raise ValueError('This music has no video file.')
+    library.need_ffmpeg()
     target=dict(leader())
     if not preparations.acquire(blocking=False):raise ValueError('Audio is already being prepared. Please wait for the progress below.')
     transport_version+=1;asked=stop_version
@@ -136,8 +144,17 @@ def use_household(found):
     config['leader']=profile.get('leader') if profile.get('leader') in selected else next(d['coordinator'] for d in found if d['id'] in selected)
     config['place']=match or sorted(ids)[0]
 
+def look_around():
+    """Ask the network for speakers. macOS refuses with "no route to host" when Local Network access is off."""
+    global discovery
+    try:found=discover();discovery='none'
+    except OSError as e:
+        found=[];discovery={errno.EHOSTUNREACH:'blocked',errno.EPERM:'blocked',errno.EACCES:'blocked'}.get(e.errno,'offline')
+        logging.info('discovery=%s errno=%s',discovery,e.errno)
+    return found
+
 def refresh_devices(force=False):
-    global devices,last_discovery
+    global devices,last_discovery,discovery
     with discovery_lock:
         candidates=list(config['known'])
         def probe(ips):
@@ -152,12 +169,13 @@ def refresh_devices(force=False):
             return []
         if force or not candidates:
             last_discovery=time.monotonic()
-            found=probe(discover()) or probe(candidates)
+            found=probe(look_around()) or probe(candidates)
         else:
             found=probe(candidates)
             if not found and time.monotonic()-last_discovery>8:
-                last_discovery=time.monotonic();found=probe(discover())
-        if not found:
+                last_discovery=time.monotonic();found=probe(look_around())
+        if found:discovery='found'
+        else:
             # No Sonos here: this Mac plays. Sonos addresses are kept for the way home.
             found=[dict(local.DEVICE)]
         use_household(found)
@@ -190,7 +208,7 @@ def read_room(d):
     return result
 
 def poll():
-    global state,busy,last_discovery
+    global state,busy,last_discovery,cover_url
     previous=None
     while True:
         try:
@@ -206,12 +224,9 @@ def poll():
                 transport,pos,vol,mute=[f.result() for f in fs]
             route=urllib.parse.urlparse(pos.get('TrackURI','')).path
             current=config.get('current',{}) if route==config.get('route') else {}
-            title=current.get('title')
-            if not title:
-                try:
-                    from xml.etree import ElementTree as E
-                    title=next(x.text for x in E.fromstring(pos['TrackMetaData']).iter() if x.tag.endswith('}title'))
-                except Exception:title='Choose something to play'
+            now=playing_now(pos,ip) if not current else {'title':'','artist':'','album':'','cover':''}
+            title=current.get('title') or now['title'] or 'Choose something to play'
+            from_spotify=pos.get('TrackURI','').startswith('x-sonos-spotify:')
             selected=[r for r in room_states if r['id'] in config['selected']]
             group_members=[r for r in room_states if r['coordinator']==d['id']]
             if grouped_at>started:time.sleep(.3);continue  # rooms changed while reading; read again
@@ -220,7 +235,8 @@ def poll():
                 newer={r['id']:r for r in state.get('rooms',[])}
                 room_states=[{**r,**{k:newer[r['id']][k] for k in ('volume','side') if k in newer.get(r['id'],{})}} for r in room_states]
                 vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
-            state={'connected':True,'error':None,'rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            cover_url=now['cover']
+            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'grouped':bool(selected) and len(selected)==len(config['selected']) and all(r['coordinator']==d['id'] for r in selected),'groupCount':len(group_members),'groupNames':[r['name'] for r in group_members],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
             sample={**state,'transport':transport.get('CurrentTransportState'),'local':d.get('local'),'version':version,'empty':not route}
             if ran_out(previous,sample):
                 with commands:
@@ -245,6 +261,64 @@ def downloaded(files):
 
 downloader=downloads.Downloader(done=downloaded)
 spectra=Spectrum()
+music=spotify.Spotify(STORE/'spotify')
+spotify_plays=0   # so an older choice stops adding songs once you choose something else
+
+def play_spotify(uri):
+    """Play a Spotify song, album, playlist or your Liked Songs in the rooms you chose.
+    Sonos streams it through the account linked in the Sonos app; failing that, through Spotify Connect."""
+    global spotify_plays
+    if uri!=spotify.LIKED:spotify.parse_uri(uri)
+    d=leader();name=d['name'];spotify_plays+=1
+    if d.get('local'):
+        mac.playing=False;mac.tune_out();music.play_here(uri,0 if mac.muted else mac.volume);mac.tune_in(music)
+        return {'message':'Playing on this Mac from Spotify.'}
+    uris=music.liked() if uri==spotify.LIKED else [uri];failure=None
+    known=config.get('spotifyService')
+    for service in ([known] if known else [])+[s for s in (2311,3079) if s!=known]:   # Spotify's number differs by region
+        try:first=enqueue(d,uris[0],service)
+        except RuntimeError as e:failure=e;continue
+        # Added after what was already in the Sonos queue, and played from there: nothing of yours is cleared.
+        soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI='x-rincon-queue:'+d['id']+'#0',CurrentURIMetaData='')
+        soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='TRACK_NR',Target=first)
+        soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
+        config['spotifyService']=service;save()
+        if uris[1:]:threading.Thread(target=enqueue_rest,args=(d,uris[1:],service,spotify_plays),daemon=True).start()
+        return {'message':'Playing on '+name+' from Spotify.'}
+    try:seen=uri!=spotify.LIKED and music.play_connect(uri,name)
+    except (spotify.SpotifyError,OSError):seen=False
+    if seen:return {'message':'Playing on '+name+' from Spotify.'}
+    raise RuntimeError(f'{name} could not play this. In the Sonos app, add Spotify under Settings › Services, then try again.') from failure
+
+def enqueue(d,uri,service):
+    enqueued,metadata=spotify.queue_metadata(uri,service)
+    answer=soap(d['ip'],'AVTransport','AddURIToQueue',InstanceID=0,EnqueuedURI=enqueued,EnqueuedURIMetaData=metadata,DesiredFirstTrackNumberEnqueued=0,EnqueueAsNext=0)
+    return int(answer.get('FirstTrackNumberEnqueued') or 1)
+
+def enqueue_rest(d,uris,service,mine):
+    for uri in uris:
+        if mine!=spotify_plays:return
+        try:enqueue(d,uri,service)
+        except Exception as e:logging.info('Spotify queue stopped: %s',type(e).__name__);return
+
+COVER_LIMIT=5_000_000
+def playing_now(pos,ip):
+    """Title, artist, album and cover from what a speaker says it is playing."""
+    from xml.etree import ElementTree as E
+    try:found={x.tag.split('}')[-1]:(x.text or '').strip() for x in E.fromstring(pos.get('TrackMetaData','')).iter()}
+    except E.ParseError:found={}
+    art=found.get('albumArtURI','')
+    if art.startswith('/') and not art.startswith('//') and ip!=local.DEVICE['ip']:art=f'http://{ip}:1400{art}'
+    return {'title':found.get('title',''),'artist':found.get('creator',''),'album':found.get('album',''),'cover':art if art.startswith(('http://','https://')) else ''}
+
+def cover():
+    """The cover of what is playing. The page may only ask for the current one, never for an address."""
+    if not cover_url:return None
+    with urllib.request.urlopen(cover_url,timeout=6) as r:
+        kind=r.headers.get_content_type();data=r.read(COVER_LIMIT+1)
+    if kind not in ('image/jpeg','image/png','image/webp','image/gif') or len(data)>COVER_LIMIT:return None
+    return kind,data
+cover_url=''
 
 def by_id(identity):return next((d for d in devices if d['id']==identity),None)
 
@@ -357,16 +431,37 @@ def layout(rooms):
     """Where each Sonos room sits in the blueprint, and which side of a stereo pair the
     room's first listed speaker plays (the second plays the other side)."""
     plan=load_home().get('rooms',[]);places=[p['id'] for p in plan];saved=config.get('layout',{});result={}
-    squash=lambda t:re.sub(r'[^a-z0-9]','',str(t).lower())
+    squash=lambda t:re.sub(r'[\W_]','',str(t).casefold())
+    used={saved.get(r['id'],{}).get('place') for r in rooms}
     for r in rooms:
         entry=dict(saved.get(r['id'],{}))
         if 'window' in entry and 'first' not in entry:entry['first']=entry.pop('window')   # older settings
-        if entry.get('place') not in places:
-            name=squash(r['name'])
-            entry['place']=next((p['id'] for p in plan if name in (squash(p['id']),squash(p['name']))),None) or next((p['id'] for p in plan if squash(p['id']) in name or name in squash(p['id'])),None)
+        if entry.get('place') not in places and entry.get('place')!='':   # '' was chosen: not on the map
+            name=squash(r['name']);same=[p['id'] for p in plan if name and name in (squash(p['id']),squash(p['name']))]
+            # Two Sonos rooms with one name each get their own place, when the map has two.
+            entry['place']=next((p for p in same if p not in used),None) or (same[0] if same else None) or next((p['id'] for p in plan if name and squash(p['id']) and (squash(p['id']) in name or name in squash(p['id']))),None)
+            used.add(entry['place'])
         if entry.get('first') not in ('left','right'):entry['first']='left'
         result[r['id']]=entry
     return result
+
+def draw_home(rooms):
+    """Setup: a map from room names, types and rough sizes, with each Sonos room matched to its place."""
+    known={d['id'] for d in devices};plan=blueprint.compose(rooms)
+    matches={r['sonos']:{'place':p['id'],'first':'left'} for r,p in zip(rooms,plan['rooms']) if r.get('sonos') in known}
+    before=config.get('layout');config['layout']=matches
+    try:save_blueprint(json.dumps(plan),keep=True)
+    except Exception:
+        if before is None:config.pop('layout',None)
+        else:config['layout']=before
+        raise
+    save();return plan
+
+def edit_rooms(a):
+    """Resize, add or remove a room on the map. What plays where stays as it was."""
+    plan={k:v for k,v in load_home().items() if k not in ('automatic','error')}
+    if not plan.get('rooms'):raise ValueError('Your rooms are not ready yet.')
+    save_blueprint(json.dumps(blueprint.edit(plan,a)),keep=True)
 
 def begin(row,route,target,asked,entry):
     if asked not in (None,stop_version):raise Cancelled
@@ -377,7 +472,7 @@ def begin(row,route,target,asked,entry):
     else:
         s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         s.connect((d['ip'],1400));host=s.getsockname()[0];s.close()
-    uri=f'http://{host}:8775{route}'
+    uri=f'http://{host}:{AUDIO_PORT}{route}'
     metadata='<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="true"><dc:title>'+escape(row['title'])+'</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/mp4:*">'+escape(uri)+'</res></item></DIDL-Lite>'
     soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=uri,CurrentURIMetaData=metadata)
     soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
@@ -429,7 +524,9 @@ def action(a):
         rows=library.scan(config['roots']);return {'count':len(rows)}
     if name=='reconnect':
         refresh_devices(force=True)
-        return {'message':'Connected to '+leader()['name']+'.'}
+        if on_mac():
+            return {'message':{'blocked':'Play Room may not have Local Network access. Playing through this Mac.','offline':'This Mac is not on a network. Playing through this Mac.'}.get(discovery,'No Sonos found. Playing through this Mac.')}
+        return {'message':f"Found {len(devices)} Sonos room{'' if len(devices)==1 else 's'}."}
     if name=='download':
         return downloader.start({k:a[k] for k in ('url','kind','fmt','quality','size','playlist') if k in a})
     if name=='cancelDownload':return downloader.cancel()
@@ -448,9 +545,23 @@ def action(a):
         if HOME.exists():HOME.replace(HOME.with_suffix('.json.bak'))
         config.pop('layout',None);save();state={**state,'layout':layout(state.get('rooms',[]))}
         return {'message':'Using the starter layout. Your old blueprint was kept as home.json.bak.'}
+    if name=='setup':
+        if a.get('value') not in ('new','done'):raise ValueError('Unknown setup step.')
+        config['setup']=a['value'];save();return {'ok':True}
+    if name=='drawHome':
+        plan=draw_home(a.get('rooms'));state={**state,'layout':layout(state.get('rooms',[]))}
+        return {'ok':True,'rooms':len(plan['rooms'])}
+    if name=='editRoom':
+        edit_rooms(a);state={**state,'layout':layout(state.get('rooms',[]))}
+        return {'ok':True}
     if name=='group':
         with discovery_lock:return group(a['ids'])
     if name=='playFile':return start_playback(a['id'],bool(a.get('video')))
+    if name=='spotifyLogin':music.start();return {'ok':True}   # the sign-in link appears in the state
+    if name=='spotifyDisconnect':
+        if mac.radio:mac.tune_out()
+        music.disconnect();return {'ok':True} if a.get('quiet') else {'message':'Spotify disconnected.'}
+    if name=='spotifyPlay':return play_spotify(a.get('uri'))
     if name=='openVideo':
         identity=video_snapshot()['id']
         row=track(identity)
@@ -532,24 +643,40 @@ def action(a):
 
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 
+def setup_state():
+    return {'setup':config.get('setup','done'),'discovery':discovery,'scanning':scanning,
+            'tools':{'ffmpeg':bool(library.find_tool('ffmpeg') and library.find_tool('ffprobe')),'ytdlp':bool(library.find_tool('yt-dlp'))}}
+
+HOSTS=(f'127.0.0.1:{CONTROL_PORT}',f'localhost:{CONTROL_PORT}')
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send_json(self,data,status=200):
         raw=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
     def allowed(self):
-        if self.headers.get('Host') not in ('127.0.0.1:8776','localhost:8776'):return False
+        if self.headers.get('Host') not in HOSTS:return False
         origin=self.headers.get('Origin')
-        if origin and origin not in ('http://127.0.0.1:8776','http://localhost:8776'):return False
+        if origin and origin not in ['http://'+h for h in HOSTS]:return False
         return secrets.compare_digest(self.headers.get('X-Playroom-Token',''),token)
     def do_GET(self):
         path=urllib.parse.urlparse(self.path)
-        if path.path in ('/','/index.html','/app.js','/home.js','/stage.js','/season.js','/arrange.js','/style.css'):
+        if path.path in ('/','/index.html','/app.js','/home.js','/stage.js','/season.js','/arrange.js','/setup.js','/style.css'):
             p=Path(__file__).parent/'web'/({'/':'index.html'}.get(path.path,path.path[1:]))
             if not p.exists():self.send_error(404);return
             raw=p.read_bytes();self.send_response(200);self.send_header('Content-Type',{'html':'text/html','js':'application/javascript','css':'text/css','jpg':'image/jpeg'}[p.suffix[1:]])
-            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; frame-ancestors 'none'")
             self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
         if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
+        if path.path=='/api/spotify/search':
+            q=urllib.parse.parse_qs(path.query).get('q',[''])[0]
+            try:self.send_json({'items':music.search(q) if q.strip() else music.library()})
+            except Exception as e:self.send_json({'error':str(e)},400)
+            return
+        if path.path=='/api/cover':
+            try:found=cover()
+            except Exception:found=None
+            if not found:self.send_error(404);return
+            self.send_response(200);self.send_header('Content-Type',found[0]);self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(found[1])));self.end_headers();self.wfile.write(found[1]);return
         if path.path=='/api/home':self.send_json(load_home())
         elif path.path=='/api/spectrum':
             # The frequency map of what is playing now, for the player's visualizer.
@@ -562,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
             if meta is None:self.send_json({'message':data,'route':route},202);return
             self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Cache-Control','no-store')
             self.send_header('X-Spectrum',json.dumps({**meta,'route':route}));self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
-        elif path.path=='/api/state':self.send_json({**state,'queue':queue_rows(),'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots']})
+        elif path.path=='/api/state':self.send_json({**state,'queue':queue_rows(),'busy':busy,'download':downloader.status,'preparation':preparation,'video':video.status,'videoOffset':config.get('videoOffset',0),'libraryCount':len(rows),'roots':config['roots'],'spotify':music.status(),**setup_state()})
         elif path.path=='/api/video':
             try:
                 snapshot=video_snapshot()
@@ -604,8 +731,14 @@ if __name__=='__main__':
         sys.exit(0)
     signal.signal(signal.SIGTERM,shutdown)
     signal.signal(signal.SIGINT,shutdown)
-    rows=library.scan(config['roots'])
-    http=ThreadingHTTPServer(('127.0.0.1',8776),Handler)
-    runtime_tmp=RUNTIME.with_suffix('.tmp');runtime_tmp.write_text(json.dumps({'token':token,'port':8776}));runtime_tmp.chmod(0o600);runtime_tmp.replace(RUNTIME)
+    scanning=True
+    def first_scan():
+        global rows,scanning
+        try:rows=library.scan(list(config['roots']))
+        finally:scanning=False
+    threading.Thread(target=first_scan,daemon=True).start()   # a large library must not hold up the window
+    http=ThreadingHTTPServer(('127.0.0.1',CONTROL_PORT),Handler)
+    runtime_tmp=RUNTIME.with_suffix('.tmp');runtime_tmp.write_text(json.dumps({'token':token,'port':CONTROL_PORT}));runtime_tmp.chmod(0o600);runtime_tmp.replace(RUNTIME)
+    atexit.register(music.stop);music.resume()
     threading.Thread(target=poll,daemon=True).start()
     http.serve_forever()
