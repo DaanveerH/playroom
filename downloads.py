@@ -4,10 +4,11 @@ yt-dlp and FFmpeg stay external tools. The link is always passed after `--`, so 
 never be read as an option.
 """
 import os,re,shutil,signal,subprocess,threading,time
+from identity import NAME
 from pathlib import Path
-from library import FFMPEG
+from library import FFMPEG,find_tool,need_ffmpeg
 
-FOLDER=Path.home()/'Music'/'Play Room Downloads'
+FOLDER=Path.home()/'Music'/(NAME+' Downloads')
 AUDIO_FORMATS=('m4a','mp3','opus','flac','wav')
 VIDEO_FORMATS=('mp4',)
 QUALITIES=('low','medium','best')
@@ -21,6 +22,7 @@ LINK=re.compile(r'^https?://[^\s]+$',re.I)
 def tool():
     path=shutil.which('yt-dlp',path=os.environ.get('PATH','')+':/opt/homebrew/bin:/usr/local/bin')
     if not path:raise RuntimeError('Install yt-dlp first: brew install yt-dlp')
+    need_ffmpeg()
     return path
 
 def command(url,kind='audio',fmt='m4a',quality='best',size='none',playlist=False,folder=FOLDER):
@@ -30,7 +32,7 @@ def command(url,kind='audio',fmt='m4a',quality='best',size='none',playlist=False
     if quality not in QUALITIES:raise ValueError('Choose low, medium, or best quality.')
     if size not in SIZE_LIMITS:raise ValueError('Choose a size limit from the list.')
     out=['-P',str(folder),'-o','%(title).150B [%(id)s].%(ext)s','--no-playlist' if not playlist else '--yes-playlist',
-         '--newline','--no-colors','--no-mtime','--ffmpeg-location',str(Path(FFMPEG).parent),
+         '--newline','--no-colors','--no-mtime','--ffmpeg-location',str(Path(find_tool('ffmpeg') or FFMPEG).parent),
          '--progress-template','download:RT-PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s',
          '--print','after_move:RT-FILE %(filepath)s']
     if SIZE_LIMITS[size]:out+=['--max-filesize',SIZE_LIMITS[size]]

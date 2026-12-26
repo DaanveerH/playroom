@@ -1,6 +1,6 @@
 """Blueprints: your rooms and speakers, so the app can draw them and send sound through them.
 
-A blueprint is a small JSON file. Units are feet; x runs east (right), y runs south (down).
+A blueprint is a small JSON file. Units are feet, or metres with "units": "m"; x runs east (right), y runs south (down).
 Only `rooms` is required. See docs/wiki/Blueprints.md for the format and examples.
 
     {"name": "Loft",
@@ -11,7 +11,7 @@ Only `rooms` is required. See docs/wiki/Blueprints.md for the format and example
 `normalize` turns anything people write into one checked shape the page can trust.
 `automatic` builds a starter blueprint from the Sonos rooms when there is none.
 """
-import math,re
+import json,math,re
 
 LIMITS={'rooms':40,'walls':600,'boxes':600,'furniture':600,'flats':100,'speakers':64,'points':64}
 TONES=('wall','sill','stone','wood','soft','bed','dark','white','metal','glass')
@@ -65,9 +65,18 @@ def walls_from(rooms):
             seen.add(key);walls.append({'a':a,'b':b})
     return walls
 
+def in_feet(value,key=''):
+    """A blueprint written in metres, in feet. Names and angles stay as they are."""
+    if key in ('id','name','turn','view'):return value
+    if isinstance(value,dict):return {k:in_feet(v,k) for k,v in value.items()}
+    if isinstance(value,(list,tuple)):return [in_feet(v) for v in value]
+    return value/.3048 if isinstance(value,(int,float)) and not isinstance(value,bool) else value
+
 def normalize(data):
     """Check a blueprint and return it in the one shape the page draws. Raises BlueprintError."""
     if not isinstance(data,dict):raise BlueprintError('A blueprint is a JSON object with "rooms".')
+    if data.get('units','ft') not in ('ft','m'):raise BlueprintError('Units must be "ft" or "m".')
+    if data.get('units')=='m':data=in_feet(data)
     rooms=[];ids=set()
     for i,room in enumerate(items(data,'rooms')):
         if not isinstance(room,dict):raise BlueprintError('Each room must be an object.')
@@ -126,8 +135,7 @@ def normalize(data):
         if not isinstance(size,(list,tuple)) or len(size)!=3:raise BlueprintError('Speaker size must be [width, depth, height].')
         entry={'place':place,'at':[x,y,z],'size':[number(v,'Speaker size',.1,10) for v in size],'label':text(s.get('label') or s.get('role'),'Speaker label')}
         if 'model' in s:
-            if s['model'] not in ('five','one'):raise BlueprintError('Speaker model must be five or one.')
-            entry['model']=s['model']
+            entry['model']=text(s['model'],'Speaker model')
         if s.get('stand'):entry['stand']=True
         speakers.append(entry)
     view={}
@@ -154,12 +162,111 @@ def furnish(name,x):
         pieces=[('rug',6.5,6,6,4,0),('armchair',6.5,10.5,3,3,180),('lamp',9.5,10,1.4,1.4,0)]
     return [{'kind':kind,'at':[x+cx,y],'size':[w,d],'turn':turn} for kind,cx,y,w,d,turn in pieces]
 
+# ---- drawing a home from rough answers (setup), and changing its rooms afterwards
+TYPES={'living':'Living Room','bedroom':'Bedroom','kitchen':'Kitchen','dining':'Dining Room','office':'Office','bathroom':'Bathroom','hallway':'Hallway','other':'Room'}
+BARE=('bathroom','hallway','other')
+SIZES={'small':(11,12),'medium':(13,15),'large':(17,20)}
+SHAPES=('regular','long','corner')
+
+def footprint(size,shape):
+    """Outline from 0,0 and the main rectangle that furniture goes in."""
+    if size not in SIZES:raise BlueprintError('Choose small, medium or large.')
+    if shape not in SHAPES:raise BlueprintError('Choose a regular, long or L-shaped room.')
+    w,d=SIZES[size]
+    if shape=='long':w,d=round(w*.77),round(d*1.35)
+    outline=[[0,0],[w,0],[w,d],[0,d]]
+    if shape=='corner':outline=[[0,0],[w,0],[w,d],[w/2,d],[w/2,d*1.5],[0,d*1.5]]
+    return outline,w,d
+
+def fit_out(kind,rid,x,y,w,d,speakers):
+    """Furniture and speakers for one room, scaled from the 13 × 15 room they were arranged in."""
+    small=min(1,w/13,d/15)
+    pieces=[] if kind in BARE else [{**f,'at':[round(x+f['at'][0]*w/13,2),round(y+f['at'][1]*d/15,2)],'size':[round(v*small,2) for v in f['size']]} for f in furnish(TYPES[kind].lower(),0)]
+    if speakers==2:boxes=[{'room':rid,'at':[x+3*w/13,y+1.2],'label':'left'},{'room':rid,'at':[x+w-3*w/13,y+1.2],'label':'right'}]
+    elif speakers==1:boxes=[{'room':rid,'at':[x+w/2,y+1.2],'height':2.2,'size':[1.2,.55,.7],'stand':True}]
+    else:boxes=[]
+    return pieces,boxes
+
+def unique(name,taken):
+    base=slug(name) or 'room';rid=base;n=2
+    while rid in taken:rid=f'{base[:36]}-{n}';n+=1
+    return rid
+
+def described(r):
+    if not isinstance(r,dict):raise BlueprintError('Each room must be an object.')
+    kind=r.get('type','other');speakers=r.get('speakers',0)
+    if kind not in TYPES:raise BlueprintError('Choose a room type from the list.')
+    if type(speakers) is not int or speakers not in (0,1,2):raise BlueprintError('A room has no speaker, one, or a pair.')
+    return text(r.get('name'),'Room name') or TYPES[kind],kind,speakers,footprint(r.get('size','medium'),r.get('shape','regular'))
+
+def compose(answers):
+    """A blueprint from names, types and rough sizes: rooms in rows, about as many across as down."""
+    if not isinstance(answers,list) or not answers:raise BlueprintError('Add at least one room.')
+    if len(answers)>LIMITS['rooms']:raise BlueprintError(f'Too many rooms (at most {LIMITS["rooms"]}).')
+    across=math.ceil(math.sqrt(len(answers)));rooms=[];furniture=[];speakers=[];x=y=deepest=0
+    for i,answer in enumerate(answers):
+        if i and i%across==0:x=0;y+=deepest;deepest=0
+        name,kind,count,(outline_,w,d)=described(answer);rid=unique(name,{r['id'] for r in rooms})
+        rooms.append({'id':rid,'name':name,'poly':[[x+px,y+py] for px,py in outline_],'label':[x+w/2,y+d*.6]})
+        pieces,boxes=fit_out(kind,rid,x,y,w,d,count);furniture+=pieces;speakers+=boxes
+        x+=w;deepest=max(deepest,max(p[1] for p in outline_))
+    return normalize({'name':'My home','rooms':rooms,'speakers':speakers,'furniture':furniture,'view':{'turn':-24,'tilt':46}})
+
+def inside(x,y,poly):
+    hit=False
+    for (ax,ay),(bx,by) in zip(poly,poly[1:]+poly[:1]):
+        if (ay>y)!=(by>y) and x<(bx-ax)*(y-ay)/(by-ay)+ax:hit=not hit
+    return hit
+
+def edit(plan,change):
+    """One change to the rooms of a checked blueprint whose walls follow its rooms."""
+    plan=json.loads(json.dumps(plan));op=change.get('op')
+    if not plan.get('autoWalls'):raise BlueprintError('This blueprint draws its own walls. Edit the file to change its rooms.')
+    rooms=plan['rooms'];span=lambda r,i:(min(p[i] for p in r['poly']),max(p[i] for p in r['poly']))
+    def things(room=None):
+        """Everything standing on the map, with where its middle is."""
+        for key in ('furniture','boxes','speakers'):
+            for t in plan[key]:
+                half=[v/2 for v in t['size']] if key=='boxes' else [0,0];mx,my=t['at'][0]+half[0],t['at'][1]+half[1]
+                if room is None or (t['place']==room['id'] if key=='speakers' else inside(mx,my,room['poly'])):yield key,t,half,mx,my
+    if op=='add':
+        name,kind,count,(outline_,w,d)=described(change);x=max(span(r,0)[1] for r in rooms);y=min(span(r,1)[0] for r in rooms);rid=unique(name,{r['id'] for r in rooms})
+        names={r['name'] for r in rooms};first=name;n=2
+        while name in names:name=f'{first[:56]} {n}';n+=1
+        rooms.append({'id':rid,'name':name,'poly':[[x+px,y+py] for px,py in outline_],'at':[x+w/2,y+d*.6]})
+        pieces,boxes=fit_out(kind,rid,x,y,w,d,count);plan['furniture']+=pieces;plan['speakers']+=boxes
+        return normalize(plan)
+    room=next((r for r in rooms if r['id']==change.get('id')),None)
+    if not room:raise BlueprintError('That room is no longer on the map.')
+    if op=='remove':
+        if len(rooms)==1:raise BlueprintError('Keep at least one room.')
+        gone={id(t) for _,t,_,_,_ in things(room)}
+        for key in ('furniture','boxes','speakers'):plan[key]=[t for t in plan[key] if id(t) not in gone]
+        plan['flats']=[f for f in plan['flats'] if not inside(sum(p[0] for p in f['poly'])/len(f['poly']),sum(p[1] for p in f['poly'])/len(f['poly']),room['poly'])]
+        plan['rooms']=[r for r in rooms if r is not room]
+    elif op=='resize':
+        axis={'width':0,'depth':1}.get(change.get('axis'))
+        if axis is None:raise BlueprintError('Choose width or depth.')
+        low,high=span(room,axis);size=number(change.get('value'),'Room size',4,200);scale=size/(high-low);push=max(0,size-(high-low))
+        # Rooms past the growing edge move out of the way with everything in them. Shrinking leaves a gap.
+        moved=[r for r in rooms if r is not room and span(r,axis)[0]>=high-.01] if push else []
+        belongs=[(t,half,m,None) for _,t,half,*m in things(room)]+[(t,half,m,r) for r in moved for _,t,half,*m in things(r)]
+        rugs=[(f,next((r for r in [room,*moved] if inside(sum(p[0] for p in f['poly'])/len(f['poly']),sum(p[1] for p in f['poly'])/len(f['poly']),r['poly'])),None)) for f in plan['flats']]
+        stretch=lambda v:low+(v-low)*scale
+        for t,half,m,r in belongs:t['at'][axis]=round((stretch(m[axis]) if r is None else m[axis]+push)-half[axis],3)
+        for f,r in rugs:
+            if r is not None:
+                for p in f['poly']:p[axis]=round(stretch(p[axis]) if r is room else p[axis]+push,3)
+        for r in [room,*moved]:
+            for p in r['poly']+([r['at']] if 'at' in r else []):p[axis]=round(stretch(p[axis]) if r is room else p[axis]+push,3)
+    else:raise BlueprintError('Unknown room change.')
+    return normalize(plan)
+
 def automatic(devices):
     """A starter blueprint: one room per Sonos room, side by side, with its speakers on the far wall."""
     rooms=[];speakers=[];furniture=[];x=0;W,D=13,15
     for d in devices:
-        rid=slug(d.get('name')) or slug(d.get('id'))
-        if any(r['id']==rid for r in rooms):continue
+        rid=unique(d.get('name') or d.get('id'),{r['id'] for r in rooms})
         rooms.append({'id':rid,'name':d.get('name') or 'Room','rect':[x,0,W,D]})
         furniture.extend(furnish(rooms[-1]['name'].lower(),x))
         if d.get('pair'):

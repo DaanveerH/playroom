@@ -2,6 +2,10 @@ import Cocoa
 import WebKit
 import UniformTypeIdentifiers
 
+// The name, bundle id and port come from app.json, through Info.plist.
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Play Room"
+let controlPort = Bundle.main.object(forInfoDictionaryKey: "ControlPort") as? Int ?? 8776
+
 final class ControllerLayout: NSView {
     let picture: NSView
     let controls: NSView
@@ -37,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var layout: ControllerLayout!
     var controllerFrame: NSRect?
     var videoFrame: NSRect?
-    let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Play Room")
+    let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appName)")
     var runtime: [String: Any]? { guard let data = try? Data(contentsOf: support.appendingPathComponent("runtime.json")) else { return nil }; return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -60,23 +64,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         web = WKWebView(frame: .zero, configuration: config); web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Play Room"; window.minSize = NSSize(width: 390, height: 650); window.maxSize = NSSize(width: 10000, height: 10000)
-        window.backgroundColor = NSColor(red: 0.098, green: 0.106, blue: 0.102, alpha: 1)
+        window.title = appName; window.minSize = NSSize(width: 390, height: 650); window.maxSize = NSSize(width: 10000, height: 10000)
+        window.backgroundColor = NSColor(srgbRed: 11/255, green: 11/255, blue: 11/255, alpha: 1); window.titlebarAppearsTransparent = true
         layout=ControllerLayout(picture:video.surface,controls:web)
         window.appearance = NSAppearance(named: .darkAqua); window.contentView = layout
         window.delegate=self
         window.isReleasedWhenClosed = false; window.setFrameAutosaveName("PlayRoomWindow"); window.center()
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "hifispeaker.fill", accessibilityDescription: "Play Room")
+        status.button?.image = NSImage(systemSymbolName: "hifispeaker.fill", accessibilityDescription: appName)
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open Play Room", action: #selector(show), keyEquivalent: "")
+        menu.addItem(withTitle: "Open \(appName)", action: #selector(show), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Play / Pause", action: #selector(toggle), keyEquivalent: "")
         menu.addItem(withTitle: "Volume Up", action: #selector(louder), keyEquivalent: "")
         menu.addItem(withTitle: "Volume Down", action: #selector(quieter), keyEquivalent: "")
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "")
-        menu.addItem(.separator()); menu.addItem(withTitle: "Quit Play Room", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(.separator()); menu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
         ensureServices()
         loadWhenReady(attempt: 0)
@@ -86,9 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func makeMenu() {
         let main = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Play Room", action: #selector(about), keyEquivalent: "").target = self
-        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Hide Play Room", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Quit Play Room", action: #selector(quit), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: "About \(appName)", action: #selector(about), keyEquivalent: "").target = self
+        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q").target = self
         appItem.submenu = appMenu; main.addItem(appItem)
         let editItem = NSMenuItem(); let edit = NSMenu(title: "Edit")
         for (name, selector, key) in [("Cut", "cut:", "x"),("Copy", "copy:", "c"),("Paste", "paste:", "v"),("Select All", "selectAll:", "a")] { edit.addItem(withTitle: name, action: Selector(selector), keyEquivalent: key) }
@@ -102,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // The installed audio helper keeps music playing after the app quits.
         for name in ["media"] {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            p.arguments = ["kickstart", "gui/\(getuid())/io.github.daanveerh.playroom.\(name)"]
+            p.arguments = ["kickstart", "gui/\(getuid())/\(Bundle.main.bundleIdentifier ?? "").\(name)"]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
         }
     }
@@ -164,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func loadWhenReady(attempt: Int) {
         if attempt == 0 { if connecting { return }; connecting = true }
-        guard attempt < 30 else { connecting = false; web.loadHTMLString("<body style='background:#191b1a;color:#efede4;font:16px -apple-system;padding:35px'>Play Room could not start.<br><br>Quit and reopen the app to try again.</body>", baseURL: nil); return }
+        guard attempt < 30 else { connecting = false; web.loadHTMLString("<body style='background:#0b0b0b;color:#ececec;font:13px ui-monospace,Menlo,monospace;padding:35px'>\(appName) could not start.<br><br>Quit and reopen the app to try again.</body>", baseURL: nil); return }
         api("/api/state") { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -173,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     if self.pageReady, let data = try? JSONSerialization.data(withJSONObject: [token]), let encoded = String(data: data, encoding: .utf8) {
                         self.web.evaluateJavaScript("window.reconnectControl(\(encoded)[0])", completionHandler: nil)
                     } else {
-                        self.web.load(URLRequest(url: URL(string: "http://127.0.0.1:8776/#\(token)")!))
+                        self.web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(controlPort)/#\(token)")!))
                     }
                 } else { self.startControl(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.loadWhenReady(attempt: attempt + 1) } }
             }
@@ -181,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func api(_ path: String, data: [String: Any]? = nil, completion: @escaping ([String: Any]?) -> Void = { _ in }) {
         guard let token = runtime?["token"] as? String else { completion(nil); return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:8776\(path)")!); request.timeoutInterval = 5
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(controlPort)\(path)")!); request.timeoutInterval = 5
         request.setValue(token, forHTTPHeaderField: "X-Playroom-Token")
         if let data = data { request.httpMethod = "POST"; request.httpBody = try? JSONSerialization.data(withJSONObject: data); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         URLSession.shared.dataTask(with: request) { data, response, _ in
@@ -239,7 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if response == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) }
             }
         }
-        if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https", url.host == "support.sonos.com" { NSWorkspace.shared.open(url) }
+        if action == "localNetworkSettings", let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
+        if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https", ["support.sonos.com", "spotify.com", "www.spotify.com", "accounts.spotify.com"].contains(url.host ?? "") { NSWorkspace.shared.open(url) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
@@ -251,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-        decisionHandler(url.host == "127.0.0.1" && url.port == 8776 ? .allow : .cancel)
+        decisionHandler(url.host == "127.0.0.1" && url.port == controlPort ? .allow : .cancel)
     }
 }
 let app = NSApplication.shared

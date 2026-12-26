@@ -10,4 +10,4 @@ Technical notes for people running, changing or forking Play Room. For using the
 | [Visualizer](Visualizer.md) | How the spectrum and the room waves are made |
 | [Development](Development.md) | Demo server, tests, building, signing, conventions for forks |
 | [Troubleshooting](Troubleshooting.md) | Permissions, speakers not found, video and audio problems |
-| [Roadmap: Spotify](Roadmap-Spotify.md) | A plan for Spotify as an opt-in source |
+| [Spotify](Spotify.md) | Connecting it, how it plays, and its limits |

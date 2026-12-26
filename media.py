@@ -2,8 +2,9 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re, json, os
+from identity import NAME, AUDIO_PORT, ORIGINAL
 OLD_STORE = Path.home() / 'Library/Application Support/Roomtone'   # the app's name before Play Room
-STORE = Path(os.environ.get('PLAYROOM_DATA_DIR', Path.home() / 'Library/Application Support/Play Room'))
+STORE = Path(os.environ.get('PLAYROOM_DATA_DIR', Path.home() / 'Library/Application Support' / NAME))
 REGISTRY = STORE / 'media.json'
 
 def migrate(old=OLD_STORE, new=STORE):
@@ -19,7 +20,7 @@ def migrate(old=OLD_STORE, new=STORE):
     except (OSError, ValueError): pass
     return True
 
-migrate()
+if ORIGINAL: migrate()
 class MediaHandler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_HEAD(self): self.serve(False)
@@ -55,4 +56,4 @@ class MediaHandler(BaseHTTPRequestHandler):
                         self.wfile.write(data);remaining-=len(data)
         except (BrokenPipeError,ConnectionResetError): pass
         except (OSError,ValueError): self.send_error(404)
-if __name__=='__main__': ThreadingHTTPServer(('0.0.0.0',8775),MediaHandler).serve_forever()
+if __name__=='__main__': ThreadingHTTPServer(('0.0.0.0',AUDIO_PORT),MediaHandler).serve_forever()

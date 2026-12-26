@@ -16,4 +16,10 @@
 
 **Downloads fail.** Install or update yt-dlp: `brew install yt-dlp` or `brew upgrade yt-dlp`.
 
+**Playing files says it needs FFmpeg.** `brew install ffmpeg`, then try again. No restart needed.
+
+**A room will not play Spotify.** Add Spotify in the Sonos app under Settings › Services. More in [Spotify](Spotify.md).
+
+**Start setup again.** Settings › Run setup.
+
 **Logs:** `~/Library/Application Support/Play Room/control.log` and `media.log`.
