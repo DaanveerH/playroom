@@ -494,6 +494,11 @@ class DownloadTests(unittest.TestCase):
         for bad,words in (({'_type':'playlist','entries':[]},'empty'),({'_type':'playlist','entries':[{'_type':'playlist'}]},'channel'),({'live_status':'is_live'},'live stream'),(None,'no music')):
             with self.assertRaisesRegex(ValueError,words):d.describe(bad,self.URL)
         self.assertTrue(d.describe({'formats':[{'format_id':'hls_preview'}],'extractor_key':'Soundcloud'},'https://soundcloud.com/a/b')['preview'])
+    def test_later_songs_in_a_set_get_their_names_afterwards(self):
+        d=self.d;first=d.describe({'_type':'playlist','title':'R','extractor_key':'SoundcloudSet','entries':[{'url':'https://soundcloud.com/b/one-song'},{'url':'https://api-v2.soundcloud.com/tracks/295'}]},'https://soundcloud.com/b/sets/r')
+        self.assertEqual((first['names'],[i['title'] for i in first['items']]),(True,['One song','Song 2']))
+        self.fake("print('1\\t61.5\\tOne Song');print('2\\tNA\\tTwo\\twith tab');print('oops');sys.exit(1)")
+        self.assertEqual(d.Finder().names('https://soundcloud.com/b/sets/r')['items'],[{'n':1,'title':'One Song','duration':61},{'n':2,'title':'Two\twith tab','duration':0}])
     def test_errors_are_explained(self):
         for said,words in (('ERROR: [youtube] x: Private video. Sign in','private'),('ERROR: [youtube] abc: Video unavailable','Nothing is there'),('ERROR: Unsupported URL: https://x','no music'),('ERROR: [x] a: weird thing','weird thing.*update yt-dlp'),('','update yt-dlp')):self.assertRegex(self.d.explain(said),words)
     def test_lookup_runs_the_tool_and_a_newer_link_wins(self):
