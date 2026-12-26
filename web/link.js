@@ -15,9 +15,17 @@ async function lookAt(url,whole=false){
   const version=++Link.version;Object.assign(Link,{url,info:null,error:'',looking:true,start:'',end:'',picked:new Set()});renderLink();
   try{
     const info=await api('/api/link?url='+encodeURIComponent(url)+(whole?'&whole=1':''));if(version!==Link.version)return;
-    Link.info=info;if(info.kind==='list')Link.picked=new Set(info.items.map(i=>i.n));
+    Link.info=info;if(info.kind==='list')Link.picked=new Set(info.items.map(i=>i.n));if(info.names)fillNames(url,version);
   }catch(e){if(version===Link.version)Link.error=e.message}
   finally{if(version===Link.version){Link.looking=false;renderLink()}}
+}
+// SoundCloud names the later songs in a set only when asked one by one: show the card first, fill them in after.
+async function fillNames(url,version){
+  try{
+    const {items}=await api('/api/link?names=1&url='+encodeURIComponent(url));if(version!==Link.version||!Link.info?.items)return;
+    for(const found of items){const song=Link.info.items.find(i=>i.n===found.n);if(song)Object.assign(song,found)}
+    Link.drawn='';const at=$('.link-songs ol')?.scrollTop||0;renderLink();if($('.link-songs ol'))$('.link-songs ol').scrollTop=at;
+  }catch{}
 }
 function closeLink(){Link.version++;Object.assign(Link,{url:'',info:null,error:'',looking:false});renderLink()}
 // Called whenever the search box changes. True while it holds a link, so the library is not searched for it.

@@ -18,6 +18,7 @@ VIDEO_HEIGHT={'low':480,'medium':720,'best':1080}
 SIZE_LIMITS={'none':None,'50':'50M','200':'200M','1000':'1G'}
 LINK=re.compile(r'^https?://[^\s]+$',re.I)
 MOST=200                                                 # songs from one playlist
+NAMED=60                                                 # songs whose names are looked up one by one
 WAITING=20                                               # links in line
 TRIES=3                                                  # YouTube refuses a download now and then, and allows the next one
 
@@ -83,9 +84,10 @@ def describe(d,url):
         entries=[e for e in d.get('entries') or [] if e]
         if not entries:raise ValueError('That playlist is empty, or private.')
         if any(e.get('_type')=='playlist' or str(e.get('ie_key','')).endswith('Tab') for e in entries):raise ValueError('That is a whole channel. Open one video or one playlist, and paste that link.')
-        def name(e):   # SoundCloud leaves titles out of a list; the address has the name
+        def name(n,e):   # SoundCloud leaves titles out of a list. The first few addresses have the name, the rest only a number
+            if not e.get('title') and '/tracks/' in (e.get('url') or ''):return f'Song {n}'
             return e.get('title') or urllib.parse.unquote(urllib.parse.urlparse(e.get('url') or '').path.rstrip('/').split('/')[-1]).replace('-',' ').strip().capitalize() or 'Untitled'
-        return {**base,'kind':'list','video':site!='SoundCloud','count':d.get('playlist_count') or len(entries),'items':[{'n':i+1,'title':name(e)[:150],'duration':int(e.get('duration') or 0)} for i,e in enumerate(entries[:MOST])]}
+        return {**base,'kind':'list','video':site!='SoundCloud','count':d.get('playlist_count') or len(entries),'names':site=='SoundCloud' and any(not e.get('title') for e in entries),'items':[{'n':i+1,'title':name(i+1,e)[:150],'duration':int(e.get('duration') or 0)} for i,e in enumerate(entries[:MOST])]}
     if d.get('live_status') in ('is_live','is_upcoming') or d.get('is_live'):raise ValueError('This is a live stream. Save it once it has ended.')
     formats=d.get('formats') or [];part='list' in urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
     return {**base,'kind':'one','video':any(f.get('height') and f.get('vcodec') not in (None,'none') for f in formats),'sizes':sizes(d),'inList':part and site=='YouTube',
@@ -94,19 +96,31 @@ def describe(d,url):
 class Finder:
     """One question at a time: a newer link replaces the one still being looked up."""
     def __init__(self):self.lock=threading.Lock();self.process=None;self.asked=0
+    def names(self,url):
+        """The real titles and lengths in a SoundCloud set, which it only gives song by song. Whatever came in time."""
+        out,_,_=self.ask(['--ignore-errors','--playlist-end',str(NAMED),'--print','%(playlist_index)s\t%(duration)s\t%(title)s','--yes-playlist'],checked(url),45,partly=True)
+        found=[]
+        for line in out.splitlines():
+            n,length,title=(line.split('\t',2)+['',''])[:3]
+            if n.isdigit() and title and title!='NA':found.append({'n':int(n),'title':title[:150],'duration':int(float(length)) if re.fullmatch(r'[\d.]+',length) else 0})
+        return {'items':found}
     def lookup(self,url,whole=False):
         url=checked(url)
-        argv=[tool(),'--ignore-config','--no-warnings','--no-colors','--socket-timeout','15','-J','--flat-playlist','--playlist-end',str(MOST),'--yes-playlist' if whole else '--no-playlist','--',url]
+        out,err,code=self.ask(['-J','--flat-playlist','--playlist-end',str(MOST),'--yes-playlist' if whole else '--no-playlist'],url,60)
+        if code:raise RuntimeError(explain(err))
+        return describe(json.loads(out),url)
+    def ask(self,options,url,seconds,partly=False):
+        argv=[tool(),'--ignore-config','--no-warnings','--no-colors','--socket-timeout','15',*options,'--',url]
         with self.lock:
             self.asked+=1;mine=self.asked
             if self.process and self.process.poll() is None:self.process.kill()
             process=self.process=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        try:out,err=process.communicate(timeout=60)
+        try:out,err=process.communicate(timeout=seconds)
         except subprocess.TimeoutExpired:
-            process.kill();process.communicate();raise RuntimeError('The site took too long to answer. Try again.') from None
+            process.kill();out,err=process.communicate()
+            if not partly:raise RuntimeError('The site took too long to answer. Try again.') from None
         if mine!=self.asked:raise RuntimeError('Replaced by a newer link.')
-        if process.returncode:raise RuntimeError(explain(err))
-        return describe(json.loads(out),url)
+        return out,err,process.returncode
 
 # ---- saving
 def command(url,kind='audio',fmt='m4a',quality='best',size='none',items=None,start=None,end=None,folder=None):

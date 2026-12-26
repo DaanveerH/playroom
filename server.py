@@ -309,7 +309,7 @@ def get_helper(a):
     threading.Thread(target=work,daemon=True).start()
     return {'message':('Updating ' if verb=='upgrade' else 'Installing ')+name+'. This can take a minute.'}
 
-finder=downloads.Finder()
+finder=downloads.Finder();namer=downloads.Finder()
 downloader=downloads.Downloader(done=downloaded)
 spectra=Spectrum()
 music=spotify.Spotify(STORE/'spotify')
@@ -813,7 +813,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
         if path.path=='/api/link':
             ask=urllib.parse.parse_qs(path.query)
-            try:self.send_json(finder.lookup(ask.get('url',[''])[0],ask.get('whole')==['1']))
+            url=ask.get('url',[''])[0]
+            try:self.send_json(namer.names(url) if ask.get('names')==['1'] else finder.lookup(url,ask.get('whole')==['1']))
             except Exception as e:self.send_json({'error':str(e)},400)
             return
         if path.path=='/api/spotify/search':
