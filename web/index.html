@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Play Room</title><link rel="stylesheet" href="/style.css"></head><body>
 <header>
   <div class="wordmark">play room <canvas id="mark" class="mark" width="40" height="14" aria-hidden="true"></canvas></div>
-  <div class="header-tools"><button id="settings" class="quiet-button" title="Set up your map">settings</button><button id="season" class="quiet-button" aria-pressed="false" title="Christmas: tree, lights and snow that move with the music">xmas</button><button id="pin" class="quiet-button" title="Keep this window above other apps">pin</button><button id="connection" class="connection" title="Find speakers on this Wi-Fi"><span>Connecting</span></button></div>
+  <div class="header-tools"><button id="openSettings" class="quiet-button" title="Settings · ⌘,">Settings</button><button id="connection" class="connection" title="Speakers on this Wi-Fi"><span>Connecting</span></button></div>
 </header>
 <nav class="tabs" aria-label="App sections">
   <button class="active" data-tab="playing">Listen</button><button data-tab="music">Music</button><button data-tab="speakers">Rooms</button><button data-tab="sound">Sound</button><button data-tab="visual">Visual</button>
@@ -16,7 +16,7 @@
 <section id="playing" class="tab active">
   <div class="track-heading"><img id="cover" class="cover" alt="" hidden><div><span id="playState" class="eyebrow">READY WHEN YOU ARE</span><h1 id="title">A little music?</h1><p id="artistLine" class="artist" hidden></p><p id="whereLine" class="subtle"></p></div></div>
   <div class="viz-box"><canvas id="viz" class="viz" aria-hidden="true"></canvas><div id="vizMessage" class="viz-message"></div><div class="legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div></div>
-  <div class="timeline"><input id="seek" type="range" aria-label="Playback position" min="0" max="100" value="0"><div class="time-labels"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
+  <div class="timeline"><div id="seekMarks" class="seek-marks" aria-hidden="true"></div><input id="seek" type="range" aria-label="Playback position" min="0" max="100" value="0"><div class="time-labels"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
   <div class="transport"><button id="previous" class="icon" aria-label="Previous track" title="Previous file in library"></button><button id="back" class="skip" aria-label="Back 15 seconds">−15<span>sec</span></button><button id="play" class="play" aria-label="Play"></button><button id="forward" class="skip" aria-label="Forward 15 seconds">+15<span>sec</span></button><button id="next" class="icon" aria-label="Next track" title="Next file in library"></button></div>
   <section id="queue" class="queue" hidden aria-label="Up next"><div class="section-heading"><span class="eyebrow">UP NEXT</span><button id="queueClear" class="text-button">Clear</button></div><ol id="queueList"></ol></section>
   <button id="openVideo" class="wide secondary" hidden>Show video · ⇧⌘V</button>
@@ -28,45 +28,29 @@
 <section id="music" class="tab">
   <div class="section-heading"><h2>Your music</h2><div class="segmented" id="source" role="group" aria-label="Search in"><button type="button" data-value="local" aria-pressed="true">This Mac</button><button type="button" data-value="spotify" aria-pressed="false">Spotify</button></div></div>
   <section id="spotifySetup" hidden></section>
-  <form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search artists, sets, years" aria-label="Search music"><button type="submit" aria-label="Search music names" title="Search · Enter">↵</button></div></form>
-  <section id="musicBox" class="music-box" hidden><div class="section-heading"><span class="eyebrow">MUSIC BOX</span><button id="carolsAll" class="text-button">Play all</button></div><div id="carols" class="carols"></div><p class="footnote">Carols Play Room makes itself, note by note, on this Mac. The first play of each takes a few seconds.</p></section>
-  <div class="search-caption"><span id="searchInfo">Music on this Mac</span><button id="spotifyDisconnect" class="text-button" type="button" hidden>Disconnect Spotify</button></div>
+  <form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search artists, sets, years" aria-label="Search music"></div></form>
+  <div class="search-caption"><span id="searchInfo">Music on this Mac</span></div>
   <div id="library" class="library"></div>
+  <section id="musicBox" class="music-box" hidden><div class="section-heading"><span class="eyebrow">MUSIC BOX</span><button id="carolsAll" class="text-button">Play all</button></div><div id="carols" class="carols"></div><p class="footnote">Carols Play Room makes itself, note by note, on this Mac. The first play of each takes a few seconds.</p></section>
   <div id="localTools">
-  <div class="library-actions"><button id="rescan" class="wide secondary">Refresh music</button><button id="addFolder" class="wide secondary">+ Add folder</button></div>
-  <details id="linkBox" class="more link-box"><summary>Save music from a link</summary>
+  <details class="more link-box"><summary>Save music from a link</summary>
   <form id="linkForm"><input id="link" type="url" placeholder="Paste a YouTube or SoundCloud link" aria-label="Link to save" required autocomplete="off" spellcheck="false">
   <div class="choice-row"><span>Save</span><div class="segmented" id="kind" role="group" aria-label="Save as"><button type="button" data-value="audio" aria-pressed="true">Music</button><button type="button" data-value="video" aria-pressed="false">Music + video</button></div></div>
-  <div class="choice-row" id="formatRow"><label for="fmt">Format</label><select id="fmt"><option value="m4a">M4A · plays everywhere</option><option value="mp3">MP3 · most compatible</option><option value="opus">Opus · smallest</option><option value="flac">FLAC · lossless copy</option><option value="wav">WAV · uncompressed</option></select></div>
-  <div class="choice-row"><span>Quality</span><div class="segmented" id="quality" role="group" aria-label="Quality"><button type="button" data-value="low" aria-pressed="false">Low</button><button type="button" data-value="medium" aria-pressed="false">Medium</button><button type="button" data-value="best" aria-pressed="true">Best</button></div></div>
-  <div class="choice-row"><label for="sizeLimit">Skip if bigger than</label><select id="sizeLimit"><option value="none">No limit</option><option value="50">50 MB</option><option value="200">200 MB</option><option value="1000">1 GB</option></select></div>
   <label class="check">Save the whole playlist<input id="playlist" type="checkbox"></label>
-  <p id="linkHint" class="footnote"></p>
+  <p class="footnote"><span id="linkHint"></span> <button id="linkSettings" class="text-button" type="button">Change</button></p>
   <button id="linkGo" class="wide primary" type="submit">Save to my music</button></form>
   <section id="downloadStatus" class="preparation" hidden aria-live="polite"><strong id="downloadTitle"></strong><progress id="downloadProgress" max="100" value="0"></progress><p id="downloadCopy"></p><button id="downloadCancel" class="text-button" type="button">Cancel</button></section>
   <p class="footnote">Saved to Music › Play Room Downloads. Only save what you have the right to keep.</p></details>
-  <p class="footnote">Search stays on your Mac. Small spelling mistakes are OK.</p>
   </div>
 </section>
 
 <!-- Rooms -->
 <section id="speakers" class="tab">
-  <div class="section-heading"><h2>Where it plays</h2><button id="arrange" class="text-button" aria-pressed="false">Arrange</button></div>
+  <div class="section-heading"><h2>Where it plays</h2><div class="view-tools"><button id="mapAngle" class="quiet-button" title="Open the map from this angle next time">Keep angle</button><button id="arrange" class="secondary" aria-pressed="false">Arrange</button></div></div>
   <p id="groupLabel" class="subtle">Tap a room to play there. The music moves with you.</p>
   <div id="roomsStage" class="home" role="img" aria-label="Your home in 3D. Click a room or a speaker to play there; drag to look around. The room buttons below do the same."></div>
   <div id="arrangePanel" class="arrange-panel" hidden></div>
   <div id="chips" class="chips" role="group" aria-label="Rooms"></div>
-  <details id="mapSettings" class="more"><summary>Map settings</summary>
-    <p id="blueprintInfo" class="subtle"></p>
-    <div class="map-step"><div><strong>Move things around</strong><p class="subtle">Drag furniture, speakers and the tree on the map. Add, turn, resize or remove them.</p></div><button id="mapEdit" class="primary">Edit map</button></div>
-    <div class="map-step"><div><strong>First view</strong><p class="subtle">Turn the map the way you like it, then keep that angle. Drag to turn, shift-drag to slide, pinch to zoom.</p></div><button id="mapAngle" class="secondary">Keep this angle</button></div>
-    <div id="roomNames" class="room-names"></div>
-    <div class="map-step"><div><strong>Setup</strong><p class="subtle">Go through speakers, map, music and Spotify again.</p></div><button id="setupAgain" class="secondary">Run setup</button></div>
-    <span class="eyebrow">YOUR SONOS ROOMS</span><div id="placement"></div>
-    <details class="more"><summary>Blueprint file</summary>
-    <div class="blueprint-actions"><button id="blueprintImport" class="secondary">Import blueprint…</button><button id="blueprintExport" class="secondary">Export as template</button><button id="blueprintReset" class="text-button" hidden>Use starter layout</button><input id="blueprintFile" type="file" accept=".json,application/json" hidden></div>
-    <p class="footnote">A blueprint is a small JSON file of your rooms and speakers, in feet or metres. Export this one, edit it, and import it back. The format is in the wiki: docs/wiki/Blueprints.md.</p></details>
-    <button id="reconnect" class="wide secondary">Find speakers again</button></details>
 </section>
 
 <!-- Sound -->
@@ -82,7 +66,6 @@
     <p class="footnote">Applies to every room that is playing. Fine-tune each room below.</p>
   </div>
   <div id="rooms"></div>
-  <details class="more"><summary>Room tuning (Trueplay)</summary><p id="trueplayInfo" class="subtle">Choose a room to see its tuning.</p><button id="trueplayHelp" class="text-button">Tune with the Sonos phone app ↗</button></details>
 </section>
 
 <!-- Visual -->
@@ -91,9 +74,13 @@
   <div class="visual-bar"><div class="legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div>
   <div class="view-tools"><button id="viewDrift" class="chip" title="Let the view move by itself">Drift</button><button id="viewTop" class="quiet-button" title="Look straight down">top</button><button id="viewReset" class="quiet-button" title="Back to the first view · double-click">reset</button><button id="viewFill" class="quiet-button" title="Only the rooms · F, Esc to leave">fill window</button></div></div>
 </section>
+
+<!-- Settings: a page of its own (settings.js) -->
+<section id="settings" class="tab settings" aria-label="Settings"><nav id="settingsNav" class="settings-nav" aria-label="Settings sections"></nav><div id="settingsBody" class="settings-body"></div></section>
 </main>
 
 <section id="setup" class="setup" role="dialog" aria-modal="true" aria-label="Set up Play Room" hidden></section>
+<input id="blueprintFile" type="file" accept=".json,application/json" hidden>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>
 <footer class="player-bar">
   <button id="miniPlay" class="mini-play" aria-label="Play"></button>
@@ -101,4 +88,4 @@
   <div class="volume-line"><button id="mute" class="icon" aria-label="Mute"></button><input id="volume" aria-label="Volume" type="range" min="0" max="100" value="0"><output id="volumeValue">—</output></div>
   <span id="statusLine" class="sr-only">Finding speakers…</span>
 </footer>
-<script src="/stage.js"></script><script src="/season.js"></script><script src="/home.js"></script><script src="/arrange.js"></script><script src="/setup.js"></script><script src="/app.js"></script></body></html>
+<script src="/stage.js"></script><script src="/season.js"></script><script src="/home.js"></script><script src="/arrange.js"></script><script src="/setup.js"></script><script src="/core.js"></script><script src="/player.js"></script><script src="/rooms.js"></script><script src="/sound.js"></script><script src="/music.js"></script><script src="/viz.js"></script><script src="/settings.js"></script><script src="/app.js"></script></body></html>

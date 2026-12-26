@@ -91,7 +91,12 @@ final class NativeVideo: NSObject {
          "enabledAudioTracks":player.currentItem?.tracks.filter { $0.isEnabled && $0.assetTrack?.mediaType == .audio }.count ?? 0,
          "showMilliseconds":showMilliseconds,"frameMilliseconds":frameMilliseconds]
     }
-    func publish() { onChange?(state) }
+    var published = ""
+    func publish() {   // only when something the page or the controller shows has changed
+        let now = state, key = ["active","visible","ready","id","message","loads","enabledAudioTracks"].map { "\(now[$0] ?? "")" }.joined(separator: "|")
+        guard key != published else { return }
+        published = key; onChange?(now)
+    }
     func refreshFrame() {
         surface.message.isHidden = surface.videoLayer.isReadyForDisplay && error.isEmpty
         if desiredVisible && surface.videoLayer.isReadyForDisplay && showStarted > 0 {

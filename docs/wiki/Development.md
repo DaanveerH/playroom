@@ -9,7 +9,7 @@ python3 scripts/demo_server.py --starter           # the furnished starter layou
 python3 scripts/demo_server.py --setup six         # first run: none, blocked, offline, one, two, six, same
 ```
 
-The demo serves the real `web/` files with pretend speakers, a sample library, and a synthetic 124 BPM beat for the visualizers. Grouping, volume and sound controls work against the pretend speakers. Open a tab directly with `?tab=listen|music|rooms|sound|visual`.
+The demo is the real `server.py` with everything outside it replaced: speakers, music files, the spectrum (a synthetic 124 BPM beat), Spotify and downloads. A new action works there without being written twice. Its settings live in a temporary folder. Open a page directly with `?tab=listen|music|rooms|sound|visual`, or `?tab=settings&section=general|speakers|map|music|spotify|about`.
 
 ## Tests
 
@@ -29,7 +29,7 @@ Tests use temporary folders and mock speakers. They never change real playback. 
 ```
 
 During UI work you can copy `web/` into the installed app instead of reinstalling:
-`cp web/* ~/Applications/"Play Room.app"/Contents/Resources/service/web/`, then switch tabs to reload.
+`cp web/* ~/Applications/"Play Room.app"/Contents/Resources/service/web/`, then reopen the app.
 
 ## Signing and the Local Network prompt
 

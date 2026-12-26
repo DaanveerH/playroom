@@ -12,7 +12,7 @@ shot(){ "$chrome" --headless=new --hide-scrollbars --force-device-scale-factor=2
 moving(){   # the music moves: take a few moments and keep the busiest one (most drawn = largest file)
   for budget in 5000 5150 5300 5450 5600 5750 5900 6050; do shot "$url/?tab=$1" $budget "$work/$1-$budget.png" $1; done
   cp "$(ls -S "$work"/$1-*.png | head -1)" "$root/docs/images/$1.png"; }
-still(){ for tab in music rooms sound; do shot "$url/?tab=$tab" 6000 "$root/docs/images/$tab.png" still; done; }
+still(){ for tab in music rooms sound settings; do shot "$url/?tab=$tab" 6000 "$root/docs/images/$tab.png" still; done; }
 pids=(); moving listen & pids+=$!; moving visual & pids+=$!; still & pids+=$!
 for pid in $pids; do wait $pid; done
 cp "$root/docs/images/visual.png" "$root/docs/images/home.png"

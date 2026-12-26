@@ -1,6 +1,6 @@
 # Blueprints
 
-A blueprint tells Play Room what your home looks like, so it can draw the Rooms and Visual tabs. It is one JSON file. Import it under **Settings › Blueprint file › Import blueprint…**. Without one, Play Room draws a starter layout: a furnished room per Sonos room, side by side. **Edit map** changes furniture and speakers without touching the file by hand.
+A blueprint tells Play Room what your home looks like, so it can draw the Rooms and Visual tabs. It is one JSON file. Import it under **Settings › Home map › Import**. Without one, Play Room draws a starter layout: a furnished room per Sonos room, side by side. **Arrange** on the Rooms tab changes furniture and speakers without touching the file by hand.
 
 **Units are feet**, unless the file says `"units": "m"`: then every length is metres, heights included. `x` grows to the right (east), `y` grows down the page (south), the way a floor plan is drawn. Heights are feet above the floor.
 
@@ -48,7 +48,7 @@ A blank file to start from: [examples/blueprints/blank.json](../../examples/blue
 | Key | Meaning |
 |---|---|
 | `units` | `ft` (default) or `m`. Exported plans are always in feet. |
-| `name` | Shown in Map settings. |
+| `name` | Shown in Settings › Home map. |
 | `wall` | How tall walls are drawn (default 3.2). Low walls let you see into the rooms. |
 | `view` | The camera: `turn` is degrees around the home (0 looks from the bottom of the plan toward the top), `tilt` is degrees down (15–80). |
 | `rooms` | Required. Each has a `name`, and either `rect: [x, y, width, depth]` or `poly: [[x, y], …]` (3–64 points). `id` defaults to the name in lower case with dashes (`Living Room` → `living-room`). `label: [x, y]` moves the name. |
@@ -60,11 +60,11 @@ A blank file to start from: [examples/blueprints/blank.json](../../examples/blue
 
 ## Matching your Sonos rooms
 
-A Sonos room matches the blueprint room with the same name, ignoring case and spaces (`Living Room` matches `living-room`). If a name differs, pick the room in **Map settings**.
+A Sonos room matches the blueprint room with the same name, ignoring case and spaces (`Living Room` matches `living-room`). If a name differs, pick the room in **Settings › Speakers**.
 
 ## Stereo pairs
 
-List both speakers of a pair under the same room. The **first** one listed plays the left channel and the second the right, unless you swap them in Map settings. `label` is only what the view shows; `"window"` and `"door"` are as good as `"left"` and `"right"`.
+List both speakers of a pair under the same room. The **first** one listed plays the left channel and the second the right, unless you swap them in Settings › Speakers. `label` is only what the view shows; `"window"` and `"door"` are as good as `"left"` and `"right"`.
 
 ## Tips
 

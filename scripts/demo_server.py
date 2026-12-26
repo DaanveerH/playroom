@@ -125,7 +125,7 @@ def build(setup=None,plan=None):
     s.library.need_ffmpeg=lambda:None;s.library.prepare=prepare;s.library.scan=lambda roots:list(LIBRARY)
     s.library.find_tool=lambda name:'/demo/'+name;s.musicbox.render=lambda row,progress:(Path(row['path']).parent.mkdir(exist_ok=True),Path(row['path']).touch())
     s.downloader,s.music,s.spectra,s.cover=Downloads(),Spotify(),Spectra(),sleeve
-    s.rows=list(LIBRARY);s.config.update(setup='new' if setup else 'done',history=['b','a'],resume={'b':2530},bookmarks={'a':[{'time':1500,'name':'Drop'}]})
+    s.rows=list(LIBRARY);s.config.update(roots=['/Users/you/Music'],setup='new' if setup else 'done',history=['b','a'],resume={'b':2530},bookmarks={'a':[{'time':1500,'name':'Drop'}]})
     if plan:s.HOME.write_text(plan)
     if HOMES[setup or 'two']:
         route=prepare(LIBRARY[0]);s.config.update(current=s.library.public(LIBRARY[0]),route=route)
