@@ -23,13 +23,16 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `library.py` | Finds music, fuzzy search, prepares audio with FFmpeg. |
 | `video.py` | Picks a picture the Mac can play smoothly: the original, a repackaged copy, or a one-time 1080p H.264 copy for AV1, VP9 or over 1440p. |
 | `spectrum.py` | A one-time frequency map of each prepared track for the visualizers. |
-| `blueprint.py` | Checks blueprints and builds the starter layout. |
+| `blueprint.py` | Checks blueprints, builds the starter layout, draws a home from setup's answers, and resizes, adds and removes rooms. |
+| `spotify.py` | Optional Spotify: runs go-librespot, asks it for search and playlists, and builds the Sonos queue entries. |
+| `identity.py`, `app.json` | The app's name, bundle id, version and ports, in one place. |
 | `downloads.py` | yt-dlp downloads, one at a time, with progress and cancel. |
 | `musicbox.py` | Six carols, synthesised on first play. |
 | `web/index.html`, `style.css`, `app.js` | The interface: state, tabs, controls, spectrum, up next. |
 | `web/home.js` | The 3D home: plan, furniture, camera, picking, names. One view shared by the Rooms and Visual tabs. |
 | `web/stage.js` | Draws it with WebGL2: walls, floor, characters, light, glow. |
 | `web/season.js` | Where the tree, lights, banner, snow and sleigh go, and when it is Christmas. |
+| `web/setup.js` | First run: speakers, home, music, Spotify. Also the Connect Spotify panel. |
 | `web/arrange.js` | The map editor. Works on a copy of the plan until you save. |
 
 ## A click, end to end
@@ -44,10 +47,11 @@ Everything personal lives in `~/Library/Application Support/Play Room` (override
 
 | Path | Holds |
 |---|---|
-| `settings.json` | Music folders, chosen rooms, layout matches, bookmarks |
+| `settings.json` | Music folders, chosen rooms, layout matches, bookmarks, whether setup is done |
 | `home.json` | Your blueprint, exactly as imported |
 | `audio/`, `media.json` | Prepared audio and the helper's list of what it may serve |
 | `video/`, `spectrum/` | One-time video copies and frequency maps |
+| `spotify/` | The Spotify sign-in and go-librespot's settings (mode 700) |
 | `runtime.json` | The controller's token for this session (mode 600) |
 | `control.log`, `media.log` | Logs |
 
@@ -55,5 +59,6 @@ Everything personal lives in `~/Library/Application Support/Play Room` (override
 
 - The controller listens on loopback only, checks the `Host` and `Origin` headers, and needs a per-session token (`X-Playroom-Token`).
 - The media helper is reachable from your network (speakers must fetch audio), but it serves only files the controller registered.
+- go-librespot's own port has no password, so it is loopback only, changes each start, and is never given to the page. Covers are fetched by the controller, and only the one now playing.
 - Download links are passed to yt-dlp after `--`, so a link can never become an option.
 - Blueprints are validated and size-limited before they are saved or drawn; all text drawn into the page is escaped.

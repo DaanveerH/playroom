@@ -2,13 +2,13 @@ import os,json,hashlib,subprocess,difflib,re,time,tempfile,unicodedata,shutil
 from pathlib import Path
 from media import STORE,REGISTRY
 EXTENSIONS={'.mp3','.m4a','.aac','.flac','.wav','.aiff','.aif','.ogg','.mp4','.mov','.mkv','.webm'}
-def media_tool(name):
-    path=shutil.which(name, path=os.environ.get('PATH','')+':/opt/homebrew/bin:/usr/local/bin')
-    if not path:raise RuntimeError('Install FFmpeg with: brew install ffmpeg')
-    return path
+def find_tool(name):return shutil.which(name,path=os.environ.get('PATH','')+':/opt/homebrew/bin:/usr/local/bin')
 
-FFMPEG=media_tool('ffmpeg')
-FFPROBE=media_tool('ffprobe')
+# Without FFmpeg the app still opens, controls speakers and explains what to install.
+FFMPEG=find_tool('ffmpeg') or 'ffmpeg'
+FFPROBE=find_tool('ffprobe') or 'ffprobe'
+def need_ffmpeg():
+    if not find_tool('ffmpeg') or not find_tool('ffprobe'):raise RuntimeError('Playing files needs FFmpeg. In Terminal: brew install ffmpeg')
 VIDEO_EXTENSIONS={'.mp4','.mov','.mkv','.webm'}
 
 def scan(roots):

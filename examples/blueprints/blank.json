@@ -1,0 +1,9 @@
+{
+ "name": "My home",
+ "units": "ft",
+ "rooms": [
+  {"name": "Living Room", "rect": [0, 0, 14, 16]}
+ ],
+ "furniture": [],
+ "speakers": []
+}

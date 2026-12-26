@@ -6,10 +6,12 @@ The interface talks to `server.py` on `http://127.0.0.1:8776`. Every request exc
 
 | Request | Returns |
 |---|---|
-| `GET /api/state` | Connection, rooms (volume, bass, treble, loudness, stereo `side`), `layout` (blueprint room and pair side per Sonos room), what is playing, position, `queue` (up next), preparation and download progress |
+| `GET /api/state` | Connection, rooms (volume, bass, treble, loudness, stereo `side`), `layout` (blueprint room and pair side per Sonos room), what is playing, position, `queue` (up next), preparation and download progress, `source` (`local`, `spotify`, `other`), `artist`, `album`, `spotify`, and for setup: `setup` (`new` or `done`), `discovery` (`searching`, `found`, `none`, `blocked`, `offline`), `scanning`, `tools` |
 | `GET /api/home` | The checked blueprint, or the starter layout (`automatic: true`). `error` explains a blueprint that could not be used |
 | `GET /api/library?q=` | Up to 100 matches from your music, and `musicBox`: the built-in carols |
 | `GET /api/spectrum` | The playing track's frequency map: bytes, `rate` slices a second × `bands` (low to high), described in the `X-Spectrum` header. `202` while it is being made |
+| `GET /api/spotify/search?q=` | Songs, albums and playlists; without `q`, Liked Songs and your playlists |
+| `GET /api/cover` | The cover of what is playing now, as an image |
 | `GET /api/video` | What the native player should show |
 
 ## Doing: `POST /api/action` with `{"action": …}`
@@ -33,6 +35,11 @@ The interface talks to `server.py` on `http://127.0.0.1:8776`. Every request exc
 | `queueClear` | | Empty it |
 | `blueprint` | `text`, optional `keep` | Check and save a blueprint; `keep` leaves room matches and stereo sides alone |
 | `blueprintReset` | | Back to the starter layout |
+| `drawHome` | `rooms`: list of `name`, `type`, `size`, `shape`, `speakers`, optional `sonos` id | Draw and save a map from rough answers |
+| `editRoom` | `op` (`resize`, `add`, `remove`), `id`; `axis` and `value`; or `type`, `size`, `name` | Change one room |
+| `setup` | `value` (`done`, `new`) | Whether setup opens by itself |
+| `spotifyLogin`, `spotifyDisconnect` | | Start signing in (the link appears in the state), or forget the sign-in |
+| `spotifyPlay` | `uri` | A song, album, playlist, or `spotify:collection:tracks` |
 | `place` | `id`, `place` and/or `first` | Match a Sonos room to a blueprint room; which side the first paired speaker plays |
 | `bookmark`, `removeBookmark` | `time` | Saved moments |
 | `reconnect` | | Look for speakers again |

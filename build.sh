@@ -1,15 +1,18 @@
 #!/bin/zsh
 set -euo pipefail
 root="${0:A:h}"
-app="$root/dist/Play Room.app"
+name=$(/usr/bin/python3 "$root/identity.py" name)
+app="$root/dist/$name.app"
 builddir=$(mktemp -d)
 trap 'rm -rf "$builddir"' EXIT
+rm -rf "$app"   # so files removed from the repo do not keep shipping
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/service/web"
 cp "$root/App.swift" "$builddir/main.swift"
 /usr/bin/swiftc -target "$(uname -m)-apple-macos13.0" -O "$builddir/main.swift" "$root/NativeVideo.swift" "$root/LocalAudio.swift" -o "$app/Contents/MacOS/PlayRoom" -framework Cocoa -framework WebKit -framework AVFoundation
-for file in server sonos local library media video downloads spectrum blueprint musicbox; do
+for file in identity server sonos local library media video downloads spectrum blueprint musicbox spotify; do
   cp "$root/$file.py" "$app/Contents/Resources/service/"
 done
+cp "$root/app.json" "$app/Contents/Resources/service/"
 cp "$root/web/"* "$app/Contents/Resources/service/web/"
 /usr/bin/swift "$root/icon.swift" "$builddir"
 /usr/bin/iconutil -c icns "$builddir/PlayRoom.iconset" -o "$app/Contents/Resources/AppIcon.icns"

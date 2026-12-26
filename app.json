@@ -1,0 +1,8 @@
+{
+  "name": "Play Room",
+  "id": "io.github.daanveerh.playroom",
+  "author": "Daanveer Hehr",
+  "version": "0.3.0",
+  "control_port": 8776,
+  "audio_port": 8775
+}
