@@ -875,7 +875,7 @@ class HarmTests(unittest.TestCase):
             self.assertIsNone(client.watcher);client.start();self.assertIsNotNone(client.watcher);client.stop()
     def test_presets_match_the_page(self):
         import re
-        page=re.search(r"const PROFILES=\{(.*?)\};",(Path(__file__).parent/'web/app.js').read_text()).group(1)
+        page=re.search(r"const PROFILES=\{(.*?)\};",(Path(__file__).parent/'web/sound.js').read_text()).group(1)
         self.assertEqual({k:(int(b),int(t),l=='true') for k,b,t,l in re.findall(r'(\w+):\[(-?\d+),(-?\d+),(\w+)\]',page)},self.s.PRESETS)
 
 class DemoTests(unittest.TestCase):

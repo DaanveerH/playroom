@@ -28,7 +28,12 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `identity.py`, `app.json` | The app's name, bundle id, version and ports, in one place. |
 | `downloads.py` | yt-dlp downloads, one at a time, with progress and cancel. |
 | `musicbox.py` | Six carols, synthesised on first play. |
-| `web/index.html`, `style.css`, `app.js` | The interface: state, tabs, controls, spectrum, up next. |
+| `web/index.html`, `style.css` | The page and its look. Tokens for colour, type and spacing are at the top of the stylesheet. |
+| `web/core.js` | Helpers, the connection to `server.py`, the one `state`, sliders. Loaded first; the files below share its scope. |
+| `web/player.js` | Tabs, transport, saved moments, video buttons, cover. |
+| `web/rooms.js`, `sound.js`, `music.js`, `viz.js` | One tab each, and the live spectrum. |
+| `web/settings.js` | The settings page: one function per section. |
+| `web/app.js` | Draws everything from the latest state, the keyboard, and starting up. |
 | `web/home.js` | The 3D home: plan, furniture, camera, picking, names. One view shared by the Rooms and Visual tabs. |
 | `web/stage.js` | Draws it with WebGL2: walls, floor, characters, light, glow. |
 | `web/season.js` | Where the tree, lights, banner, snow and sleigh go, and when it is Christmas. |
@@ -37,7 +42,7 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 
 ## A click, end to end
 
-1. You click the Bedroom on the Rooms tab. `home.js` reports the room; `app.js` works out the new set of rooms and posts `{"action":"group","ids":[…]}`.
+1. You click the Bedroom on the Rooms tab. `home.js` reports the room; `rooms.js` works out the new set of rooms and posts `{"action":"group","ids":[…]}`.
 2. `server.py` `group()` keeps whatever is playing: if the current room is leaving, it hands the music to a room that stays (`DelegateGroupCoordinationTo`, or seek-and-play as a fallback). Then it joins and leaves rooms, waits until the speakers agree, and updates its state at once so the page does not flicker.
 3. The poll loop (every 2 s) reads transport, position, volume and each room. A read that started before a change you made is not allowed to undo it.
 

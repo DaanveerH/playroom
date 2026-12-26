@@ -35,9 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var pageReady = false
     var connecting = false
     let video = NativeVideo()
-    var readingVideo = false
+    var readingVideo = false, videoTicks = 0
     let audio = LocalAudio()
-    var readingAudio = false
+    var readingAudio = false, audioTicks = 0, macPlays = false
     var layout: ControllerLayout!
     var controllerFrame: NSRect?
     var videoFrame: NSRect?
@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func makeMenu() {
         let main = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About \(appName)", action: #selector(about), keyEquivalent: "").target = self
+        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Settings…", action: #selector(settings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator()); appMenu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q").target = self
         appItem.submenu = appMenu; main.addItem(appItem)
@@ -104,9 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func ensureServices() {
         // The installed audio helper keeps music playing after the app quits.
-        for name in ["media"] {
+        do {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            p.arguments = ["kickstart", "gui/\(getuid())/\(Bundle.main.bundleIdentifier ?? "").\(name)"]
+            p.arguments = ["kickstart", "gui/\(getuid())/\(Bundle.main.bundleIdentifier ?? "").media"]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
         }
     }
@@ -143,9 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if !visible { window.makeFirstResponder(web) }
     }
     func windowWillClose(_ notification:Notification) { video.hide() }
-    @objc func toggleVideo() { video.toggle(); updateVideo() }
+    @objc func toggleVideo() { video.toggle(); videoTicks = 2; updateVideo() }
     func updateVideo() {
-        guard !readingVideo else { return }
+        // Often while a picture is showing, now and then otherwise.
+        videoTicks += 1
+        guard !readingVideo, video.desiredVisible || videoTicks % 3 == 0 else { return }
         readingVideo=true
         api("/api/video" + (video.desiredVisible ? "?prepare=1" : "")) { [weak self] sample in
             DispatchQueue.main.async {
@@ -157,12 +160,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func updateAudio() {
         // With no Sonos nearby this Mac is the speaker: report where the player is, hear what to do.
-        guard !readingAudio else { return }
+        // Four times a second while it plays here; every two seconds otherwise, to let the Mac rest.
+        audioTicks += 1
+        guard !readingAudio, macPlays || audioTicks % 8 == 0 else { return }
         readingAudio=true
         api("/api/action",data:audio.status) { [weak self] want in
             DispatchQueue.main.async {
                 guard let self=self else { return };self.readingAudio=false
-                if let want=want { self.audio.apply(want) }
+                if let want=want { self.macPlays = want["active"] as? Bool == true; self.audio.apply(want) }
             }
         }
     }
@@ -207,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         NSApp.orderFrontStandardAboutPanel(options: options)
     }
+    @objc func settings() { show(); web.evaluateJavaScript("window.openSettings?.()", completionHandler: nil) }
     @objc func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     @objc func toggle() { api("/api/state") { [weak self] s in guard let s = s else { return }; self?.api("/api/action", data: ["action": s["playing"] as? Bool == true ? "pause" : "play"]) } }
     func volume(_ change: Int) { api("/api/state") { [weak self] s in guard let v = s?["volume"] as? Int else { return }; self?.api("/api/action", data: ["action":"volume", "value": max(0,min(100,v+change))]) } }
@@ -221,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if action == "reconnect" { ensureServices(); startControl(); loadWhenReady(attempt: 0) }
         if action == "pin" { window.level = body["value"] as? Bool == true ? .floating : .normal }
         if action == "toggleVideo" { toggleVideo() }
-        if action == "showVideo" { video.show();updateVideo() }
+        if action == "showVideo" { video.show();videoTicks = 2;updateVideo() }
         if action == "hideVideo" { video.hide() }
         if action == "folder" {
             let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = "Add music folder"
@@ -243,10 +249,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if response == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) }
             }
         }
+        if action == "openData" { NSWorkspace.shared.open(support) }   // always our own folder; the page cannot name one
         if action == "localNetworkSettings", let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
         if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https", ["support.sonos.com", "spotify.com", "www.spotify.com", "accounts.spotify.com"].contains(url.host ?? "") { NSWorkspace.shared.open(url) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard web.url?.host == "127.0.0.1" else { return }   // not the "could not start" page
         pageReady = true
         web.evaluateJavaScript("window.setVideoLayout?.(\(layout.videoShown ? "true" : "false"))",completionHandler:nil)
     }
@@ -256,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if url.absoluteString == "about:blank" { decisionHandler(.allow); return }   // our own "could not start" page
         decisionHandler(url.host == "127.0.0.1" && url.port == controlPort ? .allow : .cancel)
     }
 }
