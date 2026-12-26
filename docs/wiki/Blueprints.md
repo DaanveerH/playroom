@@ -2,13 +2,15 @@
 
 A blueprint tells Play Room what your home looks like, so it can draw the Rooms and Visual tabs. It is one JSON file. Import it under **Settings › Blueprint file › Import blueprint…**. Without one, Play Room draws a starter layout: a furnished room per Sonos room, side by side. **Edit map** changes furniture and speakers without touching the file by hand.
 
-**Units are feet.** `x` grows to the right (east), `y` grows down the page (south), the way a floor plan is drawn. Heights are feet above the floor.
+**Units are feet**, unless the file says `"units": "m"`: then every length is metres, heights included. `x` grows to the right (east), `y` grows down the page (south), the way a floor plan is drawn. Heights are feet above the floor.
 
 ## The smallest blueprint
 
 ```json
 {"rooms": [{"name": "Living Room", "rect": [0, 0, 14, 18]}]}
 ```
+
+A blank file to start from: [examples/blueprints/blank.json](../../examples/blueprints/blank.json).
 
 ## Everything
 
@@ -45,6 +47,7 @@ A blueprint tells Play Room what your home looks like, so it can draw the Rooms 
 
 | Key | Meaning |
 |---|---|
+| `units` | `ft` (default) or `m`. Exported plans are always in feet. |
 | `name` | Shown in Map settings. |
 | `wall` | How tall walls are drawn (default 3.2). Low walls let you see into the rooms. |
 | `view` | The camera: `turn` is degrees around the home (0 looks from the bottom of the plan toward the top), `tilt` is degrees down (15–80). |
@@ -53,7 +56,7 @@ A blueprint tells Play Room what your home looks like, so it can draw the Rooms 
 | `boxes` | Furniture: `at: [x, y]` is the back-left corner, `size: [width, depth]`, and `height` or `z: [bottom, top]`. `tone`: `wood`, `soft`, `bed`, `stone`, `white`, `metal`, `dark`, `wall`. |
 | `furniture` | Ready-made pieces. `at: [x, y]` is the **centre**, `turn` is degrees clockwise seen from above (0 faces the bottom of the plan), `size: [width, depth]` is optional. `kind`: `sofa`, `armchair`, `chair`, `office-chair`, `stool`, `coffee-table`, `table`, `round-table`, `tv`, `bed`, `nightstand`, `desk`, `shelf`, `dresser`, `lamp`, `plant`, `rug`, `fireplace`, `poster`, `tree` (the Christmas tree, shown in season). |
 | `flats` | Rugs: a `poly` drawn on the floor. |
-| `speakers` | `room` (a room id), `at: [x, y]` or `[x, y, height]` (or `height`), optional `size: [w, d, h]`, `stand: true` draws a stand, `label` names it in the view. |
+| `speakers` | `room` (a room id), `at: [x, y]` or `[x, y, height]` (or `height`), optional `size: [w, d, h]`, `stand: true` draws a stand, `label` names it in the view. `model` is a note for yourself. |
 
 ## Matching your Sonos rooms
 

@@ -8,5 +8,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install ffmpeg
-      - run: python3 -m unittest discover -v
+      - run: for f in *.sh scripts/*.sh; do zsh -n "$f"; done
+      - run: for f in web/*.js; do node --check "$f"; done
+      - name: Tests, on the Python the app uses
+        run: PYTHON=/usr/bin/python3 JOBS=3 ./scripts/test.sh
       - run: ./build.sh

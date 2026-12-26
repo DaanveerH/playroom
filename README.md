@@ -13,7 +13,8 @@ Click a room to play there, tune each speaker, and watch the music move through 
 - **Christmas, in time with the music.** From 1 December to 6 January a tree, fairy lights, snow and a built-in music box of carols appear. The string on the tree is a timeline: what you hear starts at the bottom and climbs. `xmas` in the header turns it off.
 - **Your own music.** Local files and sets, typo-tolerant search, silent synced video, and saving from a link with yt-dlp.
 - **No Sonos nearby?** It plays on this Mac instead, through whatever macOS is using (AirPods, headphones, the built-in speakers), and goes back to Sonos when it finds your speakers.
-- **Small and local.** Native macOS window, plain HTML/CSS/JS, Python standard library. No Electron, account, or cloud.
+- **Spotify, if you want it.** Switch the music tab to Spotify, search songs, albums and playlists, and play them on your rooms.
+- **Small and local.** Native macOS window, plain HTML/CSS/JS, Python standard library. No Electron, and no account or cloud unless you connect Spotify.
 
 Play Room is an independent project for Sonos speakers. It is not made by or affiliated with Sonos.
 
@@ -22,12 +23,14 @@ Play Room is an independent project for Sonos speakers. It is not made by or aff
 Needs macOS 13 or later, Apple's Command Line Tools (`xcode-select --install`) and [Homebrew](https://brew.sh).
 
 ```sh
-brew install ffmpeg yt-dlp
-git clone https://github.com/daanorg/playroom.git
+brew install ffmpeg yt-dlp        # add go-librespot if you want Spotify
+git clone https://github.com/DaanveerH/playroom.git
 cd playroom
 ./install.sh
 open ~/Applications/"Play Room.app"
 ```
+
+The first time it opens, a short setup finds your speakers, draws your home from rough room sizes, looks for music and offers Spotify. Skip any of it, and run it again from **Settings**.
 
 Use the same Wi-Fi as your speakers and allow **Local Network** access when macOS asks.
 
@@ -36,6 +39,10 @@ To stop macOS asking again after every update, give the app a stable signature o
 ```sh
 ./scripts/make-signing-cert.sh && ./install.sh
 ```
+
+**Update:** `git pull && ./install.sh`. The version you have stays in place if the new one fails to build or start.
+
+**Uninstall:** `./uninstall.sh`. It keeps your settings and map; add `--data` to move those to the Trash too.
 
 Updating from Roomtone, the app's earlier name? `./install.sh` replaces it and moves your settings over.
 
@@ -63,6 +70,8 @@ Search everything in your music folders, add a folder, or open **Save music from
 | Size | Skip anything bigger than 50 MB, 200 MB or 1 GB |
 
 Downloads land in `~/Music/Play Room Downloads` and appear in your library. Only save what you have the right to keep.
+
+**Spotify.** Switch **This Mac / Spotify** at the top of the tab, press **Connect Spotify** and approve it in your browser. Then search, or pick one of your playlists or Liked Songs. It needs Spotify Premium, `brew install go-librespot`, and Spotify added in the Sonos app. go-librespot is an unofficial client: read [what that means](docs/wiki/Spotify.md) before you connect.
 
 ### Rooms
 
@@ -105,7 +114,7 @@ Out of the box, Play Room draws a starter layout: one furnished room per Sonos r
 }
 ```
 
-Walls are drawn along the rooms unless you list them (with windows and counters if you like), and the camera angle can be set with `"view"`. Name rooms like your Sonos rooms and they match up on their own. The full format is in [Blueprints](docs/wiki/Blueprints.md); a complete example is [examples/blueprints/loft.json](examples/blueprints/loft.json). **Export as template** saves the current plan to start from.
+Walls are drawn along the rooms unless you list them (with windows and counters if you like), and the camera angle can be set with `"view"`. Name rooms like your Sonos rooms and they match up on their own. The full format is in [Blueprints](docs/wiki/Blueprints.md); start from [blank.json](examples/blueprints/blank.json), or see a complete example in [loft.json](examples/blueprints/loft.json). **Export as template** saves the current plan to start from.
 
 Your blueprint stays on your Mac (`~/Library/Application Support/Play Room/home.json`).
 
@@ -114,12 +123,12 @@ Your blueprint stays on your Mac (`~/Library/Application Support/Play Room/home.
 Everything is small, readable files. A good first hour:
 
 ```sh
-python3 -m unittest discover -v        # tests use pretend speakers; nothing plays
+./scripts/test.sh                      # tests use pretend speakers; nothing plays
 python3 scripts/demo_server.py         # the whole interface with pretend speakers
-open http://127.0.0.1:8790/?tab=visual
+open "http://127.0.0.1:8790/?tab=visual"
 ```
 
-Edit `web/` and reload the browser: no build step. Change the Python in the repo root and restart the demo. `./build.sh` makes the app; `./install.sh` installs it. Regenerate these screenshots with `./scripts/screenshots.sh` while the demo runs.
+Edit `web/` and reload the browser: no build step. Change the Python in the repo root and restart the demo. `./build.sh` makes the app; `./install.sh` installs it. To ship it under your own name, change `app.json`: name, bundle id, version and ports all come from there. Regenerate these screenshots with `./scripts/screenshots.sh` while the demo runs.
 
 Read [the wiki](docs/wiki/Home.md) next: how the pieces fit, the local API, the visualizer, blueprints, and the rules that keep it small.
 

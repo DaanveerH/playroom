@@ -6,16 +6,14 @@ root="${0:A:h:h}"; url="${1:-http://127.0.0.1:8790}"
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [[ -x "$chrome" ]] || { echo "Needs Google Chrome for headless screenshots."; exit 1; }
 mkdir -p "$root/docs/images"
-shot(){ "$chrome" --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,900 \
-    --virtual-time-budget="$2" --screenshot="$3" "$url/?tab=$1" 2>/dev/null; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-for tab in listen music rooms sound visual; do
-  if [[ $tab == listen || $tab == visual ]]; then
-    # The music moves: take a few moments and keep the busiest one (most drawn = largest file).
-    for budget in 5000 5150 5300 5450 5600 5750 5900 6050; do shot $tab $budget "$work/$tab-$budget.png"; done
-    cp "$(ls -S "$work"/$tab-*.png | head -1)" "$root/docs/images/$tab.png"
-  else
-    shot $tab 6000 "$root/docs/images/$tab.png"
-  fi
-  echo "docs/images/$tab.png"
-done
+shot(){ "$chrome" --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1440,900 \
+    --user-data-dir="$work/profile-$4" --no-first-run --virtual-time-budget="$2" --screenshot="$3" "$1" >/dev/null 2>&1; }
+moving(){   # the music moves: take a few moments and keep the busiest one (most drawn = largest file)
+  for budget in 5000 5150 5300 5450 5600 5750 5900 6050; do shot "$url/?tab=$1" $budget "$work/$1-$budget.png" $1; done
+  cp "$(ls -S "$work"/$1-*.png | head -1)" "$root/docs/images/$1.png"; }
+still(){ for tab in music rooms sound; do shot "$url/?tab=$tab" 6000 "$root/docs/images/$tab.png" still; done; }
+pids=(); moving listen & pids+=$!; moving visual & pids+=$!; still & pids+=$!
+for pid in $pids; do wait $pid; done
+cp "$root/docs/images/visual.png" "$root/docs/images/home.png"
+ls "$root/docs/images"

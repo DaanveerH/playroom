@@ -6,6 +6,7 @@
 python3 scripts/demo_server.py                      # http://127.0.0.1:8790
 python3 scripts/demo_server.py --blueprint my-home.json
 python3 scripts/demo_server.py --starter           # the furnished starter layout
+python3 scripts/demo_server.py --setup six         # first run: none, blocked, offline, one, two, six, same
 ```
 
 The demo serves the real `web/` files with pretend speakers, a sample library, and a synthetic 124 BPM beat for the visualizers. Grouping, volume and sound controls work against the pretend speakers. Open a tab directly with `?tab=listen|music|rooms|sound|visual`.
@@ -13,7 +14,9 @@ The demo serves the real `web/` files with pretend speakers, a sample library, a
 ## Tests
 
 ```sh
-python3 -m unittest discover -v
+./scripts/test.sh                 # each test in its own process, five at a time
+SLOW=1 ./scripts/test.sh          # and list the slowest
+python3 -m unittest discover -v   # the same tests, one after another
 ```
 
 Tests use temporary folders and mock speakers. They never change real playback. CI runs them and `./build.sh` on macOS for every push.
@@ -22,7 +25,7 @@ Tests use temporary folders and mock speakers. They never change real playback. 
 
 ```sh
 ./build.sh       # dist/Play Room.app
-./install.sh     # installs to ~/Applications, registers the audio helper, replaces Roomtone
+./install.sh     # installs to ~/Applications, registers the audio helper, updates safely
 ```
 
 During UI work you can copy `web/` into the installed app instead of reinstalling:
@@ -38,7 +41,7 @@ With the demo running: `./scripts/screenshots.sh` writes `docs/images/*.png` at 
 
 ## Rules that keep it small
 
-- No Electron, web framework, cloud service, account, or AI search. Python standard library and system frameworks only; FFmpeg and yt-dlp stay external tools.
+- No Electron, web framework, cloud service, account, or AI search. Spotify is the one exception, off until you connect it. Python standard library and system frameworks only; FFmpeg, yt-dlp and go-librespot stay external tools.
 - Plain HTML, CSS and JavaScript in `web/`, no build step.
 - Keep video muted with audio tracks disabled. Hiding video must not stop Sonos or reload the player.
 - Keep controller authentication and the media helper's registered-file rule.
@@ -47,6 +50,7 @@ With the demo running: `./scripts/screenshots.sh` writes `docs/images/*.png` at 
 
 ## Forking checklist
 
-1. Change the bundle identifier and helper label in `install.py`, `install.sh` and `App.swift` (`io.github.daanveerh.playroom`).
-2. Run the demo, change `web/`, keep the tests passing.
-3. Add a blueprint of your own home under Map settings; it stays on your Mac.
+1. Change `app.json`: `name`, `id` (your own bundle id), `author`, `version` and both ports. The build, installer, audio helper, data folder and downloads folder follow it, so your app can live beside this one.
+2. Change the name people read in `web/` (the title and wordmark in `index.html`, the copy in `setup.js`), and the icon in `icon.swift`.
+3. Run the demo, keep the tests passing.
+4. Draw your own home in setup; it stays on your Mac.
