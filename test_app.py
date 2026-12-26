@@ -446,31 +446,103 @@ class SpotifyTests(unittest.TestCase):
         self.assertEqual(server.playing_now({'TrackMetaData':pos['TrackMetaData'].replace('/getaa?s=1','file:///etc/passwd')},'192.0.2.2')['cover'],'')
 
 class DownloadTests(unittest.TestCase):
+    """yt-dlp is a stand-in script here: tests never reach YouTube or SoundCloud."""
+    URL='https://www.youtube.com/watch?v=abc'
     def setUp(self):
-        import downloads;self.d=downloads
-        self.tool=patch.object(downloads,'tool',return_value='/bin/yt-dlp');self.tool.start()
-    def tearDown(self):self.tool.stop()
+        import downloads;self.d=downloads;self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup);self.root=Path(self.dir.name)
+        self.script=self.root/'yt-dlp'
+        for p in (patch.object(downloads,'tool',return_value=str(self.script)),patch.object(downloads,'need_ffmpeg'),patch.object(downloads,'FOLDER',self.root/'out')):p.start();self.addCleanup(p.stop)
+    def fake(self,body):self.script.write_text('#!'+__import__('sys').executable+'\nimport sys,os,time\nroot=os.path.dirname(os.path.abspath(__file__));a=sys.argv\n'+body);self.script.chmod(0o755)
+    def finish(self,downloader):
+        end=time.monotonic()+15
+        while downloader.status.get('active') and time.monotonic()<end:time.sleep(.02)
+        self.assertFalse(downloader.status['active']);return downloader.status
+    def option(self,argv,name):return argv[argv.index(name)+1]
     def test_link_always_comes_after_end_of_options(self):
-        argv=self.d.command('https://www.youtube.com/watch?v=abc')
-        self.assertEqual(argv[-2:],['--','https://www.youtube.com/watch?v=abc']);self.assertIn('--no-playlist',argv)
-    def test_rejects_non_links_and_option_injection(self):
-        for bad in ('--exec rm','file:///etc/passwd','ftp://x','https://a b'):
+        argv=self.d.command(self.URL);self.assertEqual(argv[-2:],['--',self.URL]);self.assertIn('--no-playlist',argv);self.assertIn('--ignore-config',argv)
+    def test_rejects_non_links_option_injection_and_spotify(self):
+        for bad in ('--exec rm','file:///etc/passwd','ftp://x','https://a b','',None):
             with self.assertRaises(ValueError):self.d.command(bad)
+        with self.assertRaisesRegex(ValueError,'Spotify'):self.d.command('https://open.spotify.com/track/x')
+        self.assertTrue(self.d.checked('https://notspotify.com/x'))
     def test_audio_quality_and_format(self):
-        argv=self.d.command('https://x.test/v',kind='audio',fmt='mp3',quality='low')
-        self.assertEqual(argv[argv.index('--audio-format')+1],'mp3');self.assertEqual(argv[argv.index('--audio-quality')+1],'7')
-        lossless=self.d.command('https://x.test/v',fmt='flac')
-        self.assertNotIn('--audio-quality',lossless)
+        argv=self.d.command(self.URL,fmt='mp3',quality='low');self.assertEqual((self.option(argv,'--audio-format'),self.option(argv,'--audio-quality')),('mp3','7'))
+        self.assertEqual(self.option(self.d.command(self.URL,quality='low'),'-f').split('/')[0],'ba[ext=m4a][abr<=80]')   # kept as the site has it, not converted
+        self.assertNotIn('--audio-quality',self.d.command(self.URL,fmt='flac'));self.assertNotIn('--embed-thumbnail',self.d.command(self.URL,fmt='wav'))
     def test_video_caps_height_and_prefers_h264(self):
-        argv=self.d.command('https://x.test/v',kind='video',fmt='mp4',quality='medium')
-        self.assertIn('height<=720',argv[argv.index('-f')+1]);self.assertTrue(argv[argv.index('-S')+1].startswith('vcodec:h264'))
+        argv=self.d.command(self.URL,kind='video',quality='medium');self.assertIn('height<=720',self.option(argv,'-f'));self.assertTrue(self.option(argv,'-S').startswith('vcodec:h264'))
+    def test_only_a_part(self):
+        argv=self.d.command(self.URL,start='1:00',end='1:02:30');self.assertEqual(self.option(argv,'--download-sections'),'*60-3750');self.assertIn('(60s-3750s)',self.option(argv,'-o'))
+        self.assertEqual(self.option(self.d.command(self.URL,start='90',end=''),'--download-sections'),'*90-inf');self.assertNotIn('--download-sections',self.d.command(self.URL,start='',end=''))
+        for bad in ({'start':'abc'},{'start':'1:75'},{'start':'10','end':'5'},{'end':'0'},{'start':'5','items':[1]}):
+            with self.assertRaises(ValueError):self.d.command(self.URL,**bad)
+    def test_songs_from_a_playlist(self):
+        argv=self.d.command(self.URL,items=[5,1,5]);self.assertEqual(self.option(argv,'--playlist-items'),'1,5');self.assertIn('--yes-playlist',argv)
+        for bad in ([],['1'],[0],[True],[999],'1',list(range(1,300))):
+            with self.assertRaises(ValueError):self.d.command(self.URL,items=bad)
     def test_size_limit_and_bad_choices(self):
-        argv=self.d.command('https://x.test/v',size='200');self.assertEqual(argv[argv.index('--max-filesize')+1],'200M')
-        for opts in ({'quality':'ultra'},{'size':'5'},{'fmt':'exe'},{'kind':'video','fmt':'mp3'},{'kind':'other'}):
-            with self.assertRaises(ValueError):self.d.command('https://x.test/v',**opts)
-    def test_one_download_at_a_time(self):
-        downloader=self.d.Downloader();downloader.status={'active':True}
-        with self.assertRaisesRegex(ValueError,'already running'):downloader.start({'url':'https://x.test/v'})
+        self.assertEqual(self.option(self.d.command(self.URL,size='200'),'--max-filesize'),'200M')
+        for opts in ({'quality':'ultra'},{'size':'5'},{'fmt':'exe'},{'kind':'other'}):
+            with self.assertRaises(ValueError):self.d.command(self.URL,**opts)
+    def test_what_a_link_is(self):
+        d=self.d;one=d.describe({'title':'Set','uploader':'Band','duration':100,'extractor_key':'Youtube','thumbnails':[{'url':'https://i.ytimg.com/big.jpg','width':1280},{'url':'https://i.ytimg.com/small.jpg','width':320},{'url':'https://evil.example/x.jpg','width':300}],
+            'formats':[{'vcodec':'none','acodec':'mp4a','abr':50},{'vcodec':'none','acodec':'mp4a','abr':130},{'vcodec':'avc1','acodec':'none','height':720,'vbr':1000}]},self.URL+'&list=x')
+        self.assertEqual((one['kind'],one['site'],one['duration'],one['image'],one['video'],one['inList'],one['preview']),('one','YouTube',100,'https://i.ytimg.com/small.jpg',True,True,False))
+        self.assertEqual(one['sizes']['audio'],{'low':625000,'medium':1625000,'best':1625000});self.assertEqual(sorted(one['sizes']['video']),['best','medium'])
+        many=d.describe({'_type':'playlist','title':'Record','extractor_key':'SoundcloudSet','playlist_count':2,'entries':[{'url':'https://soundcloud.com/band/first-song'},{'title':'Two','duration':9.7}]},'https://soundcloud.com/band/sets/record')
+        self.assertEqual((many['kind'],many['site'],many['video'],many['items']),('list','SoundCloud',False,[{'n':1,'title':'First song','duration':0},{'n':2,'title':'Two','duration':9}]))
+        for bad,words in (({'_type':'playlist','entries':[]},'empty'),({'_type':'playlist','entries':[{'_type':'playlist'}]},'channel'),({'live_status':'is_live'},'live stream'),(None,'no music')):
+            with self.assertRaisesRegex(ValueError,words):d.describe(bad,self.URL)
+        self.assertTrue(d.describe({'formats':[{'format_id':'hls_preview'}],'extractor_key':'Soundcloud'},'https://soundcloud.com/a/b')['preview'])
+    def test_errors_are_explained(self):
+        for said,words in (('ERROR: [youtube] x: Private video. Sign in','private'),('ERROR: [youtube] abc: Video unavailable','Nothing is there'),('ERROR: Unsupported URL: https://x','no music'),('ERROR: [x] a: weird thing','weird thing.*update yt-dlp'),('','update yt-dlp')):self.assertRegex(self.d.explain(said),words)
+    def test_lookup_runs_the_tool_and_a_newer_link_wins(self):
+        self.fake("time.sleep(5 if 'slow' in a[-1] else 0);print('{\"title\":\"T\",\"extractor_key\":\"Youtube\"}')")
+        finder=self.d.Finder();result=[]
+        def slow():
+            try:finder.lookup('https://x.test/slow')
+            except RuntimeError as e:result.append(str(e))
+        t=threading.Thread(target=slow);t.start()
+        while not finder.process:time.sleep(.01)
+        self.assertEqual(finder.lookup(self.URL)['title'],'T');t.join(3);self.assertEqual(result,['Replaced by a newer link.'])
+    SAVE="""
+here=a[a.index('-P')+1][5:];open(os.path.join(here,'piece.part'),'w').close();log=open(root+'/log','a');log.write(here+chr(10));log.close()
+"""
+    def test_a_refused_download_is_tried_again_and_leaves_nothing_behind(self):
+        self.fake(self.SAVE+"""
+n=len(open(root+'/log').read().split());print('RT-TITLE One');print('RT-PROGRESS 500000 1000000 NA')
+if n<2:print('ERROR: unable to download video data: HTTP Error 403: Forbidden');sys.exit(1)
+f=a[a.index('-P',a.index('-P')+1)+1]+'/one.m4a';open(f,'w').close();print('RT-FILE '+f)
+""")
+        with patch.object(self.d.time,'sleep',lambda s,real=time.sleep:real(min(s,.02))):
+            done=[];downloader=self.d.Downloader(done=lambda files:done.extend(files) or ['id1']);downloader.start({'url':self.URL,'title':'One'});status=self.finish(downloader)
+        self.assertEqual((status['message'],status['error'],status['ids'],len(done)),('Saved to your music.',None,['id1'],1))
+        folders=(self.root/'log').read_text().split();self.assertEqual(len(folders),2);self.assertFalse(any(Path(f).exists() for f in folders))
+    def test_links_wait_in_line_and_stopping_one_starts_the_next(self):
+        self.fake(self.SAVE+"""
+print('RT-TITLE x',flush=True)
+if 'first' in a[-1]:time.sleep(20)
+f=root+'/two.m4a';open(f,'w').close();print('RT-FILE '+f)
+""")
+        downloader=self.d.Downloader();downloader.start({'url':'https://x.test/first','title':'First'});self.assertIn('next in line',downloader.start({'url':'https://x.test/second','title':'Second'})['message'])
+        end=time.monotonic()+5
+        while not (self.root/'log').exists() and time.monotonic()<end:time.sleep(.02)
+        self.assertEqual((downloader.status['title'],downloader.status['waiting']),('First',['Second']));downloader.cancel()
+        status=self.finish(downloader);self.assertEqual((status['title'],status['message']),('Second','Saved to your music.'));downloader.dismiss();self.assertEqual(downloader.status,{'active':False})
+    def test_saved_files_join_the_library_with_a_clean_name(self):
+        import server as s
+        folder=self.root/'Music'/(library.NAME+' Downloads');folder.mkdir(parents=True);song=folder/'Band - Song [a1B2-c3].opus';song.touch();other=self.root/'Music'/'Live [2019].mp3';other.touch()
+        with patch.object(s,'config',{'roots':[str(self.root/'Music')]}),patch.object(s,'rows',[]),patch.object(s,'save'),patch.object(s.downloads,'FOLDER',folder):
+            ids=s.downloaded([str(song)]);self.assertEqual([r['title'] for r in s.rows if r['id'] in ids],['Band - Song']);self.assertIn('Live [2019]',[r['title'] for r in s.rows])
+            self.assertEqual(s.config['roots'],[str(self.root/'Music')])   # already inside a folder on the list
+    def test_helpers_come_from_a_fixed_list(self):
+        import server as s
+        with patch.object(s,'helper',{'busy':False}),patch.object(s.library,'find_tool',side_effect=lambda n:'/opt/homebrew/bin/'+n),patch.object(s.subprocess,'run',return_value=unittest.mock.Mock(returncode=0)) as ran:
+            for bad in ('rm','--help',None):
+                with self.assertRaises(ValueError):s.get_helper({'name':bad})
+            s.get_helper({'name':'yt-dlp'});end=time.monotonic()+3
+            while s.helper['busy'] and time.monotonic()<end:time.sleep(.01)
+            self.assertEqual(ran.call_args.args[0],['/opt/homebrew/bin/brew','upgrade','yt-dlp']);self.assertEqual(s.helper['done'],'is up to date')
 
 class PairTests(unittest.TestCase):
     def test_stereo_pair_sides(self):
@@ -770,7 +842,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.import_fresh()[1],'new')
         for existing in (['settings.json'],['home.json']):self.assertEqual(self.import_fresh(existing)[1],'done')
     def test_opens_without_ffmpeg_and_explains_it_when_playing(self):
-        state,_=self.import_fresh(path='/usr/bin:/bin');self.assertEqual(state['tools'],{'ffmpeg':False,'ytdlp':False})
+        state,_=self.import_fresh(path='/usr/bin:/bin');self.assertEqual(state['tools'],{'brew':False,'ffmpeg':False,'ytdlp':False})
         import server
         with patch.object(library,'find_tool',return_value=None),patch.object(server,'track',return_value={'title':'A'}):
             with self.assertRaisesRegex(RuntimeError,'brew install ffmpeg'):server.start_playback('a')

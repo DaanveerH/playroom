@@ -58,11 +58,6 @@ const Settings=(()=>{
       return ['Where your music comes from. Files stay on this Mac.',
         group('Folders',...roots.map(path=>row(path.split('/').pop()||path,path,button('Remove',()=>run('folderRemove',{path}).then(()=>loadLibrary()),'text-button',{'aria-label':'Stop looking in '+path}))),
           row(state.scanning||state.busy?'Looking for music…':`${state.libraryCount||0} music file${state.libraryCount===1?'':'s'}`,roots.length?'Removing a folder here never touches its files.':'Add a folder to start.',button('Refresh',refreshMusic),button('Add folder',addFolder,'primary'))),
-        group('Saving from a link',
-          row('Format','For music. Video is always MP4.',choose('Format',AUDIO_FORMATS,linkChoice.fmt,value=>setLink('fmt',value))),
-          row('Quality',['flac','wav'].includes(linkChoice.fmt)?'Lossless keeps the original sound. Quality is used for video only.':'Smaller files, or better sound and picture.',segmented('Quality',[['low','Low'],['medium','Medium'],['best','Best']],linkChoice.quality,value=>setLink('quality',value))),
-          row('Largest file','Skip anything bigger.',choose('Largest file',[['none','No limit'],['50','50 MB'],['200','200 MB'],['1000','1 GB']],linkChoice.size,value=>setLink('size',value))),
-          !tools.ytdlp&&row('yt-dlp is missing','Needed to save from links. In Terminal: brew install yt-dlp',copyText('yt-dlp','brew install yt-dlp'))),
         group('Storage',row('Prepared copies',(copies?copies+'. ':'')+'Made from your files so speakers can play them. Safe to clear; they are made again when needed.',sure('copies','Clear',async()=>{await run('clearCopies');storage()})))];
     },
 
@@ -79,8 +74,9 @@ const Settings=(()=>{
       return ['A small Sonos player. Not made by or affiliated with Sonos.',
         group('',row('Version','',el('output',{textContent:app.version||'—'})),row('Update','In your copy of the code: '+update,copyText('update command',update)),
           row('Settings, map and logs','They live in a folder on this Mac.',button('Show in Finder',()=>{if(!native({action:'openData'}))notice('Open the Mac app to see the folder.')}))),
-        group('Helpers',...[['FFmpeg','Plays your files.',tools.ffmpeg,'brew install ffmpeg'],['yt-dlp','Saves music from links.',tools.ytdlp,'brew install yt-dlp'],['go-librespot','Connects Spotify.',state.spotify?.installed,'brew install go-librespot']]
-          .map(([name,copy,found,install])=>row(name,found?copy:copy+' In Terminal: '+install,found?el('output',{textContent:'found'}):copyText(name,install)))),
+        group('Helpers',...[['ffmpeg','FFmpeg','Plays your files.',tools.ffmpeg],['yt-dlp','yt-dlp','Saves music from links. Update it if a site stops working.',tools.ytdlp],['go-librespot','go-librespot','Connects Spotify.',state.spotify?.installed]].map(([id,name,copy,found])=>{
+          const h=state.helper||{},mine=h.name===id,b=button(mine&&h.busy?'Working…':found?'Update':'Install',()=>run('getHelper',{name:id}),found?'secondary':'primary',{'aria-label':(found?'Update ':'Install ')+name});b.disabled=!!h.busy;
+          return row(name,mine&&h.error?h.error:mine&&h.done?`${name} ${h.done}.`:found?copy:copy+(tools.brew?' Not installed.':' In Terminal: brew install '+id),tools.brew?b:found?el('output',{textContent:'found'}):copyText(name,'brew install '+id))})),
         group('Keys',...[['Play or pause','space'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 5'],['Fill the window with your rooms','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))];
     }
   };
@@ -125,7 +121,7 @@ const Settings=(()=>{
   function close(){if(!isOpen())return;tab(back);$('#openSettings').focus({preventScroll:true})}
   function render(){
     if(!isOpen())return;
-    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,linkChoice,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.tools,state.app,state.spotify,state.layout,
+    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,state.helper,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.tools,state.app,state.spotify,state.layout,
       (state.rooms||[]).map(r=>[r.id,r.name,r.online,r.loudness,r.trueplay,r.calibrated,!!r.pair]),homePlan]);
     if(now===signature)return;
     const body=$('#settingsBody'),busy=document.activeElement;

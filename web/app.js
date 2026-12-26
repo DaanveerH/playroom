@@ -1,6 +1,6 @@
 'use strict';
 // Ties the page together: draw everything from the latest state, keyboard, and starting up.
-// Load order: core, player, rooms, sound, music, viz, settings, app. They share one scope; there is no build step.
+// Load order: core, player, rooms, sound, music, link, viz, settings, app. They share one scope; there is no build step.
 
 function renderConnection(){
   const connected=!!state.connected,onMac=(state.rooms||[]).some(r=>r.local),blocked=connected&&onMac&&['blocked','offline'].includes(state.discovery);
@@ -46,7 +46,7 @@ function render(){
   setup.update();
   renderConnection();renderPreparation();renderPlayer();renderMoments();renderVideo();
   renderHome();renderSound();
-  renderSource();renderRows();renderCarols();renderQueue();renderDownload();
+  renderSource();renderRows();renderCarols();renderQueue();renderLink();renderDownload();
   Settings.render();Viz.update();
   if(Season.on&&!garlandRaf)garland(performance.now());   // it stops itself while hidden
 }

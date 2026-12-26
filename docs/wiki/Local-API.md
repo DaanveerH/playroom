@@ -11,6 +11,7 @@ The interface talks to `server.py` on `http://127.0.0.1:8776`. Every request exc
 | `GET /api/library?q=` | Up to 100 matches from your music, each with `resume` (seconds, for long sets left halfway), `recent` (last played, without a search), and `musicBox`: the built-in carols |
 | `GET /api/spectrum` | The playing track's frequency map: bytes, `rate` slices a second × `bands` (low to high), described in the `X-Spectrum` header. `202` while it is being made |
 | `GET /api/spotify/search?q=` | Songs, albums and playlists; without `q`, Liked Songs and your playlists |
+| `GET /api/link?url=` | What a link is: title, length, cover, rough sizes, or the songs of a playlist (`whole=1` for the playlist a video is in). Takes a few seconds |
 | `GET /api/cover` | The cover of what is playing now, as an image |
 | `GET /api/video` | What the native player should show |
 
@@ -30,8 +31,9 @@ The interface talks to `server.py` on `http://127.0.0.1:8776`. Every request exc
 | `scan`, `folder`, `folderRemove` | `path` | Refresh music, add a folder, or stop looking in one (its files are not touched) |
 | `clearCopies` | | Delete prepared audio and video that is not in use. `GET /api/storage` says how much there is |
 | `videoOffset` | `value` | Seconds the picture runs ahead |
-| `download` | `url`, `kind`, `fmt`, `quality`, `size`, `playlist` | Save from a link with yt-dlp |
-| `cancelDownload` | | |
+| `download` | `url`, `title`, `kind`, `fmt`, `quality`, `size`; `items` (numbers in a playlist), or `start` and `end` | Save from a link with yt-dlp, after any that are waiting |
+| `cancelDownload`, `dismissDownload` | optional `all` | Stop the one being saved, or the whole line; clear the finished message |
+| `getHelper` | `name` (`yt-dlp`, `ffmpeg`, `go-librespot`) | Install or update it with Homebrew |
 | `queueAdd` | `id`, optional `next` | Add to up next, at the end or the front |
 | `queuePlay`, `queueRemove` | `key` | Play or drop one entry (`queue` in the state lists `key`, `id`, `title`) |
 | `queueClear` | | Empty it |

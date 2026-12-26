@@ -5,6 +5,7 @@ window.addMusicFolder=path=>command('folder',{path}).then(()=>loadLibrary()).cat
 async function refreshMusic(){try{notice('Finding music…');const r=await command('scan');notice(`${r.count} music files found.`);loadLibrary()}catch{}}
 let queryTimer;
 $('#query').oninput=()=>{++queryVersion;clearTimeout(queryTimer);queryTimer=setTimeout(loadLibrary,160)};
+$('#query').onpaste=()=>setTimeout(()=>{clearTimeout(queryTimer);if(linkIn($('#query').value))loadLibrary()});   // no need to wait: a link is complete at once
 $('#searchForm').onsubmit=e=>{e.preventDefault();clearTimeout(queryTimer);loadLibrary()};
 
 // ---- where to look: this Mac, or Spotify
@@ -14,12 +15,13 @@ $('#source').replaceWith(Object.assign(segmented('Search in',[['local','This Mac
 function renderSource(){
   const spotify=source==='spotify',show=spotify&&!spotifyReady(),panel=$('#spotifySetup'),signature=show?JSON.stringify(state.spotify):'';
   panel.hidden=!show;if(show&&panel.dataset.signature!==signature)keepFocus(panel,()=>panel.replaceChildren(Setup.SpotifyPanel(state,{command})));panel.dataset.signature=signature;
-  $('#searchForm').hidden=$('#library').hidden=$('#searchInfo').hidden=show;$('#localTools').hidden=spotify;
-  $('#query').placeholder=spotify?'Search songs, albums, playlists':'Search artists, sets, years';
+  $('#searchForm').hidden=$('#library').hidden=$('#searchInfo').hidden=show;$('#linkTip').hidden=spotify||!!Link.url;
+  $('#query').placeholder=spotify?'Search songs, albums, playlists':'Search, or paste a YouTube or SoundCloud link';
   const now=JSON.stringify([!!state.spotify?.connected,!!state.spotify?.ready,!!state.scanning]);if(spotifyWas&&spotifyWas!==now&&$('#music').classList.contains('active'))setTimeout(loadLibrary);spotifyWas=now;
 }
 async function loadLibrary(){
   const version=++queryVersion,spotify=source==='spotify',q=$('#query').value,asked=q.trim(),info=text=>$('#searchInfo').textContent=text;renderSource();
+  if(takeLink(q))return;
   if(spotify&&!spotifyReady())return;
   if(spotify&&!state.spotify.ready){libraryItems=[];recentItems=[];renderLibrary();info('Starting Spotify…');return}
   if(spotify)info(asked?'Searching Spotify…':'Loading your playlists…');
@@ -55,7 +57,7 @@ function localRow(item){
 const emptyText=()=>{
   const asked=$('#query').value.trim();
   if(source==='spotify')return asked?'Nothing on Spotify by that name.':state.spotify?.ready?'Type to search Spotify.':'One moment…';
-  return asked?'No matches. Try another name.':state.scanning?'Looking for music…':'No music yet. Add a folder in Settings, or save something from a link below.';
+  return asked?'No matches. Try another name.':state.scanning?'Looking for music…':'No music yet. Add a folder in Settings, or paste a YouTube or SoundCloud link above.';
 };
 let playingRow='';
 function renderLibrary(){
@@ -88,32 +90,3 @@ function renderQueue(){
     remove.className='queue-remove';remove.textContent='×';remove.setAttribute('aria-label','Remove '+item.title+' from up next');remove.onclick=()=>run('queueRemove',{key:item.key});
     row.append(play,remove);return row})));
 }
-
-// ---- save from a link (yt-dlp). Format, quality and size are in Settings, and remembered on this Mac.
-const AUDIO_FORMATS=[['m4a','M4A · plays everywhere'],['mp3','MP3'],['opus','Opus · smallest'],['flac','FLAC · lossless'],['wav','WAV · lossless']];
-const linkChoice=(()=>{let saved={};try{saved=JSON.parse(localStorage.getItem('playroom-link'))||{}}catch{}const c={kind:'audio',quality:'best',fmt:'m4a',size:'none',...saved};if(!AUDIO_FORMATS.some(([v])=>v===c.fmt))c.fmt='m4a';return c})();
-function setLink(key,value){linkChoice[key]=value;localStorage.setItem('playroom-link',JSON.stringify(linkChoice));linkHint();Settings.render()}
-function linkHint(){
-  const {kind,quality,fmt,size}=linkChoice,video=kind==='video',lossless=['flac','wav'].includes(fmt);
-  const what=video?`MP4 at ${{low:'480p',medium:'720p',best:'up to 1080p'}[quality]}, with sound`:lossless?`${fmt.toUpperCase()}, lossless`:`${fmt.toUpperCase()}, ${{low:'about 0.5 MB',medium:'about 1 MB',best:'about 2 MB'}[quality]} a minute`;
-  $('#linkHint').textContent=what+(size==='none'?'.':`. Skips files over ${size==='1000'?'1 GB':size+' MB'}.`);
-}
-$('#kind').replaceWith(Object.assign(segmented('Save',[['audio','Music'],['video','Music + video']],linkChoice.kind,value=>setLink('kind',value)),{id:'kind'}));
-$('#linkSettings').onclick=()=>Settings.open('music');
-$('#linkForm').onsubmit=async e=>{
-  e.preventDefault();const {kind,quality,fmt,size}=linkChoice;
-  try{await command('download',{url:$('#link').value.trim(),kind,fmt:kind==='video'?'mp4':fmt,quality,size,playlist:$('#playlist').checked});$('#link').value='';refresh()}catch{}
-};
-$('#downloadCancel').onclick=()=>run('cancelDownload');
-let lastDownload='';
-function renderDownload(){
-  const d=state.download||{},box=$('#downloadStatus');
-  box.hidden=!d.active&&!d.message;
-  $('#downloadTitle').textContent=d.active?'Saving from your link':d.error?'Download needs attention':'Download finished';
-  $('#downloadProgress').hidden=!d.active;$('#downloadProgress').value=d.progress||0;
-  $('#downloadCopy').textContent=d.message||'';$('#downloadCancel').hidden=!d.active;$('#linkGo').disabled=!!d.active;
-  const key=JSON.stringify([d.active,d.files]);
-  if(!d.active&&d.files?.length&&lastDownload&&key!==lastDownload&&$('#music').classList.contains('active'))loadLibrary();
-  lastDownload=key;
-}
-

@@ -6,7 +6,7 @@ Keep it lightweight. No Electron, web framework, cloud service, account, or AI s
 - `App.swift`: AppKit window, WKWebView, menu, and local controller lifecycle.
 - `NativeVideo.swift`: retained AVPlayer, speaker-clock sync, fast show/hide.
 - `LocalAudio.swift`, `local.py`: this Mac as the speaker when no Sonos is found. `local.py` answers the controller's speaker calls; the app's own audio player makes the sound and reports its position.
-- `web/`: plain HTML, CSS, and JavaScript controls, no libraries, no build step. Loaded in this order, sharing one scope: `core.js` (helpers, connection, state), `player.js`, `rooms.js`, `sound.js`, `music.js`, `viz.js`, `settings.js` (the settings page), `app.js` (render, keyboard, start). `setup.js` is first run. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
+- `web/`: plain HTML, CSS, and JavaScript controls, no libraries, no build step. Loaded in this order, sharing one scope: `core.js` (helpers, connection, state), `player.js`, `rooms.js`, `sound.js`, `music.js`, `link.js`, `viz.js`, `settings.js` (the settings page), `app.js` (render, keyboard, start). `setup.js` is first run. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
 - `musicbox.py`: carols the app synthesises itself (public-domain tunes) into Application Support on first play.
 - `server.py`, `sonos.py`: authenticated loopback API (8776), discovery, speaker commands.
 - `media.py`: network audio server (8775), registered files only, byte-range seeking.
@@ -14,7 +14,7 @@ Keep it lightweight. No Electron, web framework, cloud service, account, or AI s
 - `blueprint.py`: checks blueprints (the home format, docs/wiki/Blueprints.md) and builds the starter layout.
 - `spectrum.py`: one-time FFmpeg frequency map per prepared track (10 slices/s, 32 bands) for the live visualizer.
 - `spotify.py`: optional Spotify: runs go-librespot on loopback for sign-in, search and playlists; Sonos rooms play through their own linked account (docs/wiki/Spotify.md).
-- `downloads.py`: optional yt-dlp downloads (format, quality, size limit) into ~/Music/Play Room Downloads.
+- `downloads.py`: links to YouTube and SoundCloud (or other sites yt-dlp knows): `lookup` describes one, `Downloader` saves into ~/Music/Play Room Downloads. The link always comes after `--`.
 - `app.json`, `identity.py`: the app's name, bundle id, version and ports. Never write these anywhere else.
 - `build.sh`: builds `dist/Play Room.app`; `install.sh` installs or updates it and its audio helper; `uninstall.sh` removes them.
 - `scripts/demo_server.py`: the interface with pretend speakers; `scripts/screenshots.sh` for README images.
