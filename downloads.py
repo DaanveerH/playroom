@@ -57,7 +57,7 @@ class Downloader:
             if self.status.get('active'):raise ValueError('A download is already running. Wait for it, or cancel it.')
             argv=command(**options)
             FOLDER.mkdir(parents=True,exist_ok=True)
-            self.status={'active':True,'progress':0,'message':'Starting…','files':[],'error':None,'started':time.time()}
+            self.status={'active':True,'progress':0,'message':'Starting…','files':[],'error':None};self.stopping=False
         threading.Thread(target=self.run,args=(argv,),daemon=True).start()
         return {'message':'Downloading. Progress appears below.'}
 
@@ -77,7 +77,8 @@ class Downloader:
                     self.status={**self.status,'message':'Converting…'}
                 elif line:tail=(tail+[line])[-6:]
             code=self.process.wait()
-            if code and not files:
+            if self.stopping:pass
+            elif code and not files:
                 reason=next((l for l in reversed(tail) if 'ERROR' in l or 'larger than max' in l),tail[-1] if tail else '')
                 error='This link could not be downloaded. '+re.sub(r'^.*?ERROR:\s*','',reason)[:200]
             elif not files and any('larger than max' in l for l in tail):error='Skipped: the file is larger than your size limit.'
@@ -93,6 +94,7 @@ class Downloader:
     def cancel(self):
         process=self.process
         if not process:return {'message':'Nothing is downloading.'}
+        self.stopping=True
         try:os.killpg(process.pid,signal.SIGTERM)
         except Exception:process.terminate()
         self.status={**self.status,'cancelled':True}

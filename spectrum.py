@@ -48,8 +48,8 @@ class Spectrum:
                 columns[band::BANDS]=row
             FOLDER.mkdir(parents=True,exist_ok=True)
             out=self.path(key);temp=out.with_suffix('.partial')
-            temp.write_bytes(bytes(columns));temp.replace(out)
             out.with_suffix('.json').write_text(json.dumps({'rate':RATE,'bands':BANDS,'columns':width,'duration':duration}))
+            temp.write_bytes(bytes(columns));temp.replace(out)   # last: its presence means both are ready
         except Exception:
             with self.lock:self.failed[key]='No visual for this track.'
         finally:
