@@ -6,8 +6,7 @@ Keep it lightweight. No Electron, web framework, cloud service, account, or AI s
 - `App.swift`: AppKit window, WKWebView, menu, and local controller lifecycle.
 - `NativeVideo.swift`: retained AVPlayer, speaker-clock sync, fast show/hide.
 - `LocalAudio.swift`, `local.py`: this Mac as the speaker when no Sonos is found. `local.py` answers the controller's speaker calls; the app's own audio player makes the sound and reports its position.
-- `web/setup.js`: first run (speakers, home, music, Spotify).
-- `web/`: plain HTML, CSS, and JavaScript controls, no libraries. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
+- `web/`: plain HTML, CSS, and JavaScript controls, no libraries, no build step. Loaded in this order, sharing one scope: `core.js` (helpers, connection, state), `player.js`, `rooms.js`, `sound.js`, `music.js`, `viz.js`, `settings.js` (the settings page), `app.js` (render, keyboard, start). `setup.js` is first run. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
 - `musicbox.py`: carols the app synthesises itself (public-domain tunes) into Application Support on first play.
 - `server.py`, `sonos.py`: authenticated loopback API (8776), discovery, speaker commands.
 - `media.py`: network audio server (8775), registered files only, byte-range seeking.
@@ -27,4 +26,5 @@ Tests use temporary data and mock speakers. Never change real speaker playback i
 Keep video muted with audio tracks disabled. Hiding video must not stop Sonos or reload the player. On this Mac, sound comes only from `LocalAudio.swift`, except Spotify, which go-librespot plays.
 Keep controller authentication and registered-file restrictions. Do not commit media, settings, logs, or personal paths.
 Use only system frameworks and the Python standard library; FFmpeg, yt-dlp and go-librespot stay external programs, never bundled.
-Blueprints of real homes are personal: keep `home.json` out of the repo. Colour is reserved for the music; the rest stays monochrome. At Christmas the lights show the music too, and `xmas` in the header switches it all off.
+Blueprints of real homes are personal: keep `home.json` out of the repo. Colour is reserved for the music; the rest stays monochrome. At Christmas the lights show the music too, and Settings › General switches it all off. Words use the system font; monospace is for numbers, labels and the name.
+Settings hold what you set now and then; anything changed while music plays stays on its tab.
