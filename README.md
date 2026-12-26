@@ -62,15 +62,16 @@ What is playing, where, and the live spectrum. Bars are coloured by pitch: magen
 
 Search everything in your music folders. A long set you left halfway offers **Resume**, **Next** plays a track after this one, and **+ Queue** adds it to the end.
 
-Open **Save music from a link** to download from YouTube, SoundCloud and other sites, as music or as music with video. Format, quality and a size limit are in **Settings › Music**, where you also add and remove folders:
+**Save from a link.** Paste a YouTube or SoundCloud link into the search box. A card shows what it is; press **Save**. It lands in `~/Music/Play Room Downloads` and in your library, with its cover and artist, ready to play.
 
 | Choice | Options |
 |---|---|
-| Format | M4A, MP3, Opus, FLAC or WAV (lossless). Video is MP4, H.264 |
-| Quality | Low, Medium, Best (for video: 480p, 720p, up to 1080p) |
-| Largest file | Skip anything bigger than 50 MB, 200 MB or 1 GB |
+| Save as | Music, or music with video (MP4, H.264, plays smoothly here) |
+| Quality | Small, Medium, Best, with a rough size. Video: 480p, 720p, up to 1080p |
+| Playlists and sets | Tick the songs you want, up to 200 |
+| More options | Format (M4A, MP3, Opus, FLAC, WAV), only a part (from and to), a size limit |
 
-Downloads land in `~/Music/Play Room Downloads` and appear in your library. Only save what you have the right to keep.
+Your choices are remembered, so the next link is one press. Several links wait in line. Only save what you have the right to keep.
 
 **Spotify.** Switch **This Mac / Spotify** at the top of the tab, press **Connect Spotify** and approve it in your browser. Then search, or pick one of your playlists or Liked Songs. It needs Spotify Premium, `brew install go-librespot`, and Spotify added in the Sonos app. go-librespot is an unofficial client: read [what that means](docs/wiki/Spotify.md) before you connect.
 

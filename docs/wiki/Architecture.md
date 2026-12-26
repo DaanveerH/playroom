@@ -26,11 +26,12 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `blueprint.py` | Checks blueprints, builds the starter layout, draws a home from setup's answers, and resizes, adds and removes rooms. |
 | `spotify.py` | Optional Spotify: runs go-librespot, asks it for search and playlists, and builds the Sonos queue entries. |
 | `identity.py`, `app.json` | The app's name, bundle id, version and ports, in one place. |
-| `downloads.py` | yt-dlp downloads, one at a time, with progress and cancel. |
+| `downloads.py` | Says what a link is, and saves it with yt-dlp: one at a time, the rest in line. Unfinished pieces stay in a temporary folder. |
 | `musicbox.py` | Six carols, synthesised on first play. |
 | `web/index.html`, `style.css` | The page and its look. Tokens for colour, type and spacing are at the top of the stylesheet. |
 | `web/core.js` | Helpers, the connection to `server.py`, the one `state`, sliders. Loaded first; the files below share its scope. |
 | `web/player.js` | Tabs, transport, saved moments, video buttons, cover. |
+| `web/link.js` | The card for a pasted link, and what is being saved. |
 | `web/rooms.js`, `sound.js`, `music.js`, `viz.js` | One tab each, and the live spectrum. |
 | `web/settings.js` | The settings page: one function per section. |
 | `web/app.js` | Draws everything from the latest state, the keyboard, and starting up. |

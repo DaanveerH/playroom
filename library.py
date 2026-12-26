@@ -1,7 +1,9 @@
 import os,json,hashlib,subprocess,difflib,re,time,tempfile,unicodedata,shutil
 from pathlib import Path
 from media import STORE,REGISTRY
-EXTENSIONS={'.mp3','.m4a','.aac','.flac','.wav','.aiff','.aif','.ogg','.mp4','.mov','.mkv','.webm'}
+from identity import NAME
+SAVED_ID=re.compile(r' \[[\w-]{1,24}\]$')
+EXTENSIONS={'.mp3','.m4a','.aac','.flac','.wav','.aiff','.aif','.ogg','.opus','.mp4','.mov','.mkv','.webm'}
 def find_tool(name):return shutil.which(name,path=os.environ.get('PATH','')+':/opt/homebrew/bin:/usr/local/bin')
 
 # Without FFmpeg the app still opens, controls speakers and explains what to install.
@@ -20,11 +22,11 @@ def scan(roots):
             for name in names:
                 p=Path(base)/name
                 if p.suffix.lower() not in EXTENSIONS or name.lower().startswith(('screen recording', 'screenrecording', 'zoom_')):continue
-                title=p.stem
+                title=p.stem;shown=SAVED_ID.sub('',title) if p.parent.name==NAME+' Downloads' else title   # saved files carry the site's id
                 identity=hashlib.sha256(str(p).encode()).hexdigest()[:20]
                 key=title.lower()
                 if p.suffix.lower() in VIDEO_EXTENSIONS:videos[(str(p.parent),key)]=str(p)
-                row={'id':identity,'title':title,'path':str(p),'folder':p.parent.name,'format':p.suffix[1:].upper()}
+                row={'id':identity,'title':shown or title,'path':str(p),'folder':p.parent.name,'format':p.suffix[1:].upper()}
                 if key not in files or p.suffix.lower() in ('.m4a','.mp3'):files[key]=row
     for key,row in files.items():row['videoPath']=videos.get((str(Path(row['path']).parent),key))
     return sorted(files.values(),key=lambda r:r['title'].lower())

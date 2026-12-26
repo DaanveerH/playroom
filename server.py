@@ -1,6 +1,6 @@
 """Local, loopback-only Sonos control. Audio is served separately by media.py.
 With no Sonos on the network, this Mac is the speaker (local.py)."""
-import re,json,time,errno,secrets,threading,socket,concurrent.futures,urllib.parse,urllib.request,hashlib,atexit,shutil,logging,signal,sys
+import os,re,json,time,subprocess,errno,secrets,threading,socket,concurrent.futures,urllib.parse,urllib.request,hashlib,atexit,shutil,logging,signal,sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from xml.sax.saxutils import escape
@@ -279,12 +279,37 @@ def remember_place(s,now=False):
     save()
 
 def downloaded(files):
-    """New downloads join the library right away."""
+    """Saved music joins the library right away. Returns its library ids, so it can be played from there."""
     global rows
-    folder=str(downloads.FOLDER)
-    if folder not in config['roots']:config['roots'].append(folder);save()
-    rows=library.scan(config['roots'])
+    folder=downloads.FOLDER
+    if not any(folder==Path(r) or Path(r) in folder.parents for r in config['roots']):config['roots'].append(str(folder));save()
+    with scans:rows=library.scan(list(config['roots']))
+    saved={str(Path(f).resolve()) for f in files}
+    return [r['id'] for r in rows if str(Path(r['path']).resolve()) in saved]
 
+# ---- the free programs this app uses, installed and updated through Homebrew when you ask
+HELPERS=('yt-dlp','ffmpeg','go-librespot')
+helper={'name':'','busy':False,'error':'','done':''}
+def get_helper(a):
+    global helper
+    name=a.get('name');brew=library.find_tool('brew')
+    if name not in HELPERS:raise ValueError('Unknown helper.')
+    if not brew:raise ValueError('This needs Homebrew. Get it at brew.sh, then try again.')
+    with lock:
+        if helper['busy']:raise ValueError('One at a time: still working on '+helper['name']+'.')
+        helper={'name':name,'busy':True,'error':'','done':''}
+    verb='upgrade' if library.find_tool(name) else 'install'
+    def work():
+        global helper
+        try:
+            r=subprocess.run([brew,verb,name],capture_output=True,text=True,timeout=1200,env={**os.environ,'PATH':str(Path(brew).parent)+':/usr/bin:/bin:/usr/sbin:/sbin','HOMEBREW_NO_ENV_HINTS':'1','NONINTERACTIVE':'1'})
+            error='' if r.returncode==0 else f'Homebrew could not {verb} {name}. In Terminal, try: brew {verb} {name}'
+        except (OSError,subprocess.SubprocessError):error=f'Homebrew took too long. In Terminal, try: brew {verb} {name}'
+        helper={'name':name,'busy':False,'error':error,'done':'' if error else ('is up to date' if verb=='upgrade' else 'is installed')}
+    threading.Thread(target=work,daemon=True).start()
+    return {'message':('Updating ' if verb=='upgrade' else 'Installing ')+name+'. This can take a minute.'}
+
+finder=downloads.Finder()
 downloader=downloads.Downloader(done=downloaded)
 spectra=Spectrum()
 music=spotify.Spotify(STORE/'spotify')
@@ -709,7 +734,8 @@ def preset(a,d):
 ACTIONS={   # these work without a speaker
     **{name:(lambda a:queue_action(a['action'],a)) for name in ('queueAdd','queueRemove','queueClear','queuePlay')},
     'scan':lambda a:rescan(),'folder':add_folder,'folderRemove':remove_folder,'clearCopies':clear_copies,
-    'download':lambda a:downloader.start({k:a[k] for k in ('url','kind','fmt','quality','size','playlist') if k in a}),'cancelDownload':lambda a:downloader.cancel(),
+    'download':lambda a:downloader.start({k:a[k] for k in ('url','title','kind','fmt','quality','size','items','start','end') if k in a}),
+    'cancelDownload':lambda a:downloader.cancel(a.get('all') is True),'dismissDownload':lambda a:downloader.dismiss(),'getHelper':get_helper,
     'reconnect':reconnect,'group':choose_rooms,'side':lambda a:set_side(a['id'],a.get('side')),'place':place,
     'blueprint':import_blueprint,'blueprintReset':reset_blueprint,'drawHome':draw,'editRoom':edit_room,'setup':set_setup,
     'playFile':lambda a:start_playback(a['id'],bool(a.get('video')),resume=a.get('resume') is True),'forgetPlace':forget_place,
@@ -717,7 +743,7 @@ ACTIONS={   # these work without a speaker
     'nativeVideoStatus':video_status,'videoOffset':set_video_offset,'localAudio':lambda a:mac.tick(a,on_mac())}
 SPEAKER={'play':simple,'pause':simple,'stop':simple,'next':skip,'previous':skip,'volume':set_volume,'mute':set_mute,'seek':seek,
     'bookmark':add_bookmark,'removeBookmark':remove_bookmark,'tune':tune,'preset':preset}
-UNHURRIED=('scan','folder','folderRemove','clearCopies','reconnect','spotifyLogin','spotifyDisconnect')   # may take seconds, and command no playback: they must not hold up pause
+UNHURRIED=('download','cancelDownload','dismissDownload','getHelper','scan','folder','folderRemove','clearCopies','reconnect','spotifyLogin','spotifyDisconnect')   # may take seconds, and command no playback: they must not hold up pause
 
 def action(a):
     global transport_version,stop_version
@@ -757,7 +783,7 @@ logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 
 def setup_state():
     return {'setup':config.get('setup','done'),'discovery':discovery,'scanning':scanning,
-            'tools':{'ffmpeg':bool(library.find_tool('ffmpeg') and library.find_tool('ffprobe')),'ytdlp':bool(library.find_tool('yt-dlp'))}}
+            'helper':helper,'tools':{'brew':bool(library.find_tool('brew')),'ffmpeg':bool(library.find_tool('ffmpeg') and library.find_tool('ffprobe')),'ytdlp':bool(library.find_tool('yt-dlp'))}}
 
 HOSTS=(f'127.0.0.1:{CONTROL_PORT}',f'localhost:{CONTROL_PORT}')
 
@@ -783,8 +809,13 @@ class Handler(BaseHTTPRequestHandler):
         path=urllib.parse.urlparse(self.path)
         page=PAGES.get(path.path)
         if page:
-            self.send_raw(page.read_bytes(),TYPES[page.suffix],{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; frame-ancestors 'none'"});return
+            self.send_raw(page.read_bytes(),TYPES[page.suffix],{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.sndcdn.com; connect-src 'self'; frame-ancestors 'none'"});return
         if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
+        if path.path=='/api/link':
+            ask=urllib.parse.parse_qs(path.query)
+            try:self.send_json(finder.lookup(ask.get('url',[''])[0],ask.get('whole')==['1']))
+            except Exception as e:self.send_json({'error':str(e)},400)
+            return
         if path.path=='/api/spotify/search':
             q=urllib.parse.parse_qs(path.query).get('q',[''])[0]
             try:self.send_json({'items':music.search(q) if q.strip() else music.library()})

@@ -101,11 +101,21 @@ class Spotify:
     def liked(self):return [SONGS[0]['uri']]
     def play_connect(self,uri,name):return False
     def stop(self):pass
-class Downloads:
-    status={'active':False}
-    def start(self,a):
-        self.status={'active':False,'progress':100,'message':'Saved to your music.','files':[],'error':None};return {'message':'The demo does not download anything.'}
-    def cancel(self):return {'message':'Nothing is downloading.'}
+class Links:
+    """Says what a link is without asking the internet. "list" in it gives a playlist, "gone" an error."""
+    def lookup(self,url,whole=False):
+        url=s.downloads.checked(url);time.sleep(.6)
+        if 'gone' in url:raise ValueError('Nothing is there any more, or the link is not complete.')
+        cloud=s.downloads.on_soundcloud(url);base={'url':url,'site':'SoundCloud' if cloud else 'YouTube','by':'The Example Band','image':None}
+        if whole or '/sets/' in url or 'playlist' in url:return {**base,'kind':'list','title':'Coastlines, the whole record','duration':0,'video':not cloud,'count':12,'items':[{'n':i+1,'title':f'Coastlines, part {i+1}','duration':0 if cloud else 180+i*17} for i in range(12)]}
+        return {**base,'kind':'one','title':'Sunset Session, live from the roof','duration':3725,'video':not cloud,'inList':'list=' in url,'preview':'preview' in url,'sizes':{'audio':{'low':23e6,'medium':60e6,'best':75e6},'video':{} if cloud else {'low':310e6,'medium':690e6,'best':1.3e9}}}
+class Downloads(s.downloads.Downloader):
+    """Pretends to save, at a watchable pace."""
+    def save(self,job):
+        for p in range(0,101,4):
+            if self.stopping:break
+            self.show(progress=p,message=f'{p*.75:.1f} of 75.0 MB');time.sleep(.12)
+        self.show(message='Cancelled.' if self.stopping else 'Saved to your music.',ids=[] if self.stopping else ['c'])
 class Spectra:
     data=None
     def get(self,key,audio):
@@ -122,9 +132,9 @@ def build(setup=None,plan=None):
         if setup in ('blocked','offline'):raise OSError({'blocked':s.errno.EHOSTUNREACH,'offline':s.errno.ENETUNREACH}[setup],'demo')
         return home.discover()
     s.discover,s.topology,s.sonos_soap=discover,home.topology,home.soap
-    s.library.need_ffmpeg=lambda:None;s.library.prepare=prepare;s.library.scan=lambda roots:list(LIBRARY)
+    s.library.need_ffmpeg=s.downloads.need_ffmpeg=lambda:None;s.downloads.tool=lambda:'/demo/yt-dlp';s.library.prepare=prepare;s.library.scan=lambda roots:list(LIBRARY)
     s.library.find_tool=lambda name:'/demo/'+name;s.musicbox.render=lambda row,progress:(Path(row['path']).parent.mkdir(exist_ok=True),Path(row['path']).touch())
-    s.downloader,s.music,s.spectra,s.cover=Downloads(),Spotify(),Spectra(),sleeve
+    s.finder,s.downloader,s.music,s.spectra,s.cover=Links(),Downloads(),Spotify(),Spectra(),sleeve
     s.rows=list(LIBRARY);s.config.update(roots=['/Users/you/Music'],setup='new' if setup else 'done',history=['b','a'],resume={'b':2530},bookmarks={'a':[{'time':1500,'name':'Drop'}]})
     if plan:s.HOME.write_text(plan)
     if HOMES[setup or 'two']:

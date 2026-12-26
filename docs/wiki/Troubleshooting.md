@@ -14,7 +14,7 @@
 
 **Christmas is in the way.** Switch it off in Settings › General. The choice lasts for this winter.
 
-**Downloads fail.** Install or update yt-dlp: `brew install yt-dlp` or `brew upgrade yt-dlp`.
+**Saving from a link fails.** YouTube changes often. Press **Update** beside yt-dlp in Settings › About, then try again. Play Room already retries when YouTube refuses once.
 
 **Playing files says it needs FFmpeg.** `brew install ffmpeg`, then try again. No restart needed.
 
