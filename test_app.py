@@ -401,7 +401,7 @@ class SpotifyTests(unittest.TestCase):
         import server
         room={'id':'a','ip':'192.0.2.2','coordinator':'a','name':'Living Room'}
         with patch.object(server,'leader',return_value=room),patch.object(server,'music',self.client),patch.object(server,'soap',side_effect=soap) as calls,patch.object(server,'save'),patch.object(server,'config',{} if config is None else config):
-            try:return server.play_spotify(uri),calls.call_args_list
+            try:return server.play_spotify(uri,self.client.liked() if uri==self.spotify.LIKED else None),calls.call_args_list
             finally:
                 for t in threading.enumerate():
                     if getattr(t,'_target',None) is server.enqueue_rest:t.join(5)
@@ -432,8 +432,12 @@ class SpotifyTests(unittest.TestCase):
         mac.tick({},False);self.assertIsNone(mac.radio);self.assertEqual(self.asked[-1][0],'/player/stop')
     def test_a_refused_play_on_this_mac_is_explained(self):
         self.sign_in();self.answers={'/status':{'stopped':True,'track':None}}
-        with patch.object(self.spotify.time,'monotonic',side_effect=[0,1,9]),patch.object(self.spotify.time,'sleep'):
-            with self.assertRaisesRegex(self.spotify.SpotifyError,'did not let this Mac'):self.client.play_here(self.SONG,40)
+        import server as s,local
+        mac=local.Mac()
+        with patch.object(self.spotify.time,'sleep'),patch.object(self.spotify.time,'monotonic',side_effect=__import__('itertools').count(0,2)),patch.object(s,'mac',mac),patch.object(s,'music',self.client), \
+             patch.object(s,'spotify_plays',1),patch.object(s,'stop_version',1),patch.object(s,'preparation',{}):
+            mac.tune_in(self.client);s.confirm_here(1,0);self.assertIs(mac.radio,self.client)   # paused meanwhile: not a refusal
+            s.confirm_here(1,1);self.assertIsNone(mac.radio);self.assertIn('did not let this Mac',s.preparation['error']);self.assertEqual(self.asked[-1][0],'/player/stop')
     def test_cover_is_fetched_from_the_speaker_only_by_the_server(self):
         import server
         pos={'TrackMetaData':'<DIDL-Lite xmlns:u="urn:x"><item><u:albumArtURI>/getaa?s=1</u:albumArtURI></item></DIDL-Lite>'}
@@ -650,7 +654,7 @@ class QueueTests(unittest.TestCase):
             s.action({'action':'queueAdd','id':'a'})
             s.action({'action':'queueAdd','id':'carol-jingle-bells','next':True})
             first=s.queue_rows()[0];self.assertEqual((first['id'],first['title']),('carol-jingle-bells','Jingle Bells'))
-            self.assertEqual([q['id'] for q in json.loads(s.CONFIG.read_text())['queue']],['carol-jingle-bells','a','a'])
+            self.assertEqual([q['id'] for q in json.loads(s.CONFIG.read_text())['queue']],['carol-jingle-bells','missing','a','a'])
             keys=[q['key'] for q in s.queue_rows()];self.assertEqual(len(set(keys)),3)   # the same track twice is two entries
             s.action({'action':'queueRemove','key':keys[1]})
             s.action({'action':'queuePlay','key':keys[2]});play.assert_called_once_with('a',entry=keys[2])
@@ -784,7 +788,7 @@ class FirstRunTests(unittest.TestCase):
         import server as s
         with patch.object(s,'config',{'queue':[{'key':'k','id':'later'}]}),patch.object(s,'rows',[]),patch.object(s,'scanning',True),patch.object(s,'save'):
             s.advance();self.assertEqual(len(s.config['queue']),1)
-            with self.assertRaisesRegex(ValueError,'Still finding'):s.queue_action('queueClear',{})
+            s.queue_action('queueClear',{});self.assertEqual(s.config['queue'],[])
     def test_same_and_non_latin_names_get_their_own_places(self):
         import server as s,blueprint as b
         rooms=[{'id':'a','name':'Bedroom'},{'id':'b','name':'Bedroom'},{'id':'c','name':'\u5bdd\u5ba4'},{'id':'d','name':'\u53a8\u623f'}];plan=b.automatic(rooms)
@@ -792,6 +796,108 @@ class FirstRunTests(unittest.TestCase):
         with patch.object(s,'load_home',return_value=plan),patch.object(s,'config',{}):
             self.assertEqual(len({v['place'] for v in s.layout(rooms).values()}),4)
         with patch.object(s,'load_home',return_value=plan),patch.object(s,'config',{'layout':{'a':{'place':''}}}):self.assertEqual(s.layout(rooms)['a']['place'],'')
+
+class HarmTests(unittest.TestCase):
+    """Things that once went wrong, or could: each of these cost someone their map, their music or their pause button."""
+    def setUp(self):
+        import server;self.s=server;self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup);self.root=Path(self.dir.name)
+    def test_a_room_edit_never_replaces_a_map_with_a_mistake_in_it(self):
+        s=self.s;home=self.root/'home.json';home.write_text(json.dumps({'name':'Mine','rooms':[{'name':'Den','rect':[0,0,9,9]}],'furniture':[{'kind':'soffa','at':[1,1]}]}));before=home.read_bytes()
+        with patch.object(s,'HOME',home),patch.object(s,'save'),patch.object(s,'config',{}),patch.object(s,'devices',[{'id':'a','name':'Den'}]):
+            with self.assertRaisesRegex(ValueError,'could not be used'):s.edit_rooms({'op':'add','type':'bedroom'})
+            self.assertEqual(home.read_bytes(),before)
+            s.draw_home([{'type':'living'}]);self.assertEqual((self.root/'home.json.bak').read_bytes(),before)
+    def test_choosing_spotify_wins_over_a_file_being_prepared(self):
+        s=self.s;room={'id':'a','ip':'192.0.2.2','coordinator':'a','name':'Den'}
+        with patch.object(s,'leader',return_value=room),patch.object(s,'soap',return_value={}),patch.object(s,'save'),patch.object(s,'config',{'queue':[]}),patch.object(s,'transport_version',4),patch.object(s,'stop_version',2):
+            s.play_spotify('spotify:track:abcdefghij0123456789AB');self.assertEqual(s.transport_version,5)
+            with self.assertRaises(s.Cancelled):s.begin({'title':'f'},'/f.m4a',None,2,None)
+    def test_pause_does_not_wait_for_slow_requests(self):
+        s=self.s;started=threading.Event();release=threading.Event()
+        def slow(*a):started.set();release.wait(5);return []
+        for patches,request in (((patch.object(s.library,'scan',side_effect=slow),),{'action':'scan'}),((patch.object(s.music,'liked',side_effect=slow),),{'action':'spotifyPlay','uri':s.spotify.LIKED})):
+            started.clear();release.clear()
+            with patches[0],patch.object(s,'leader',return_value={'id':'a','ip':'192.0.2.2'}),patch.object(s,'soap',return_value={}) as soap,patch.object(s,'state',{}),patch.object(s,'rows',[]):
+                def run():
+                    try:s.perform(dict(request))
+                    except ValueError:pass
+                t=threading.Thread(target=run);t.start();self.assertTrue(started.wait(2));at=time.monotonic();s.perform({'action':'pause'})
+                self.assertLess(time.monotonic()-at,1);self.assertEqual(soap.call_args.args[2],'Pause');release.set();t.join()
+    def test_one_lost_reply_keeps_your_rooms(self):
+        s=self.s;home=[{'id':'a','name':'Den','ip':'192.0.2.9','coordinator':'a'}]
+        with patch.object(s,'config',{'known':['192.0.2.9'],'selected':['a'],'leader':'a','places':{}}),patch.object(s,'devices',home),patch.object(s,'misses',0),patch.object(s,'save'),patch.object(s,'discover',return_value=[]),patch.object(s,'topology',side_effect=TimeoutError()):
+            for _ in range(3):s.refresh_devices();self.assertFalse(s.on_mac())
+            s.refresh_devices();self.assertTrue(s.on_mac())
+    def test_a_speaker_that_blinks_out_stays_your_choice(self):
+        s=self.s;a={'id':'a','name':'Living','ip':'192.0.2.1','coordinator':'a'};b={'id':'b','name':'Bedroom','ip':'192.0.2.2','coordinator':'b'}
+        with patch.object(s,'config',{'known':[],'selected':['b'],'leader':'b','places':{'a':{'rooms':['a','b'],'selected':['b'],'leader':'b'}},'place':'a'}),patch.object(s,'devices',[a,b]):
+            for found,expected in (([a],'a'),([a,b],'b')):
+                s.use_household(found);s.devices=found;s.remember_rooms();self.assertEqual(s.config['selected'],[expected])
+    def test_up_next_keeps_tracks_on_a_missing_drive(self):
+        s=self.s
+        with patch.object(s,'config',{'queue':[{'key':'1','id':'usb'}]}),patch.object(s,'rows',[{'id':'f','title':'F'}]),patch.object(s,'save'):
+            s.queue_action('queueAdd',{'id':'f'});self.assertEqual([q['id'] for q in s.config['queue']],['usb','f']);self.assertEqual([q['id'] for q in s.queue_rows()],['f'])
+    def test_damaged_settings_are_set_aside(self):
+        s=self.s;path=self.root/'settings.json'
+        for bad in ('','[1]','{"a":'):
+            path.write_text(bad)
+            with patch.object(s,'CONFIG',path):self.assertEqual(s.read_config(),s.DEFAULTS)
+            self.assertEqual((self.root/'settings.json.bad').read_text(),bad);self.assertFalse(path.exists())
+    def test_long_sets_remember_where_you_stopped(self):
+        s=self.s;sample={'currentId':'set','duration':7200,'position':2530,'playing':True}
+        with patch.object(s,'config',{}),patch.object(s,'save'),patch.object(s,'place_saved',0.0):
+            s.remember_place(sample,now=True);self.assertEqual(s.config['resume'],{'set':2530})
+            s.remember_place({**sample,'position':7190},now=True);self.assertEqual(s.config['resume'],{})
+            s.remember_place({**sample,'duration':200,'position':100},now=True);self.assertEqual(s.config['resume'],{})
+    def test_previous_returns_to_the_start_before_leaving_the_track(self):
+        s=self.s
+        with patch.object(s,'leader',return_value={'id':'a','ip':'192.0.2.2'}),patch.object(s,'soap',return_value={}) as soap,patch.object(s,'rows',[{'id':'x'},{'id':'y'}]),patch.object(s,'start_playback') as start,patch.object(s,'state',{'currentId':'y','position':900}):
+            s.action({'action':'previous'});self.assertEqual(soap.call_args.args[2],'Seek');start.assert_not_called()
+            s.state={'currentId':'y','position':2};s.action({'action':'previous'});start.assert_called_once_with('x')
+    def test_folders_can_be_taken_off_the_list_without_touching_files(self):
+        s=self.s;music=self.root/'m';music.mkdir();song=music/'a.mp3';song.touch()
+        with patch.object(s,'config',{'roots':[str(music)]}),patch.object(s,'save'),patch.object(s,'rows',[]):
+            with self.assertRaises(ValueError):s.action({'action':'folderRemove','path':'/'})
+            self.assertEqual(s.action({'action':'folderRemove','path':str(music)}),{'count':0});self.assertEqual(s.config['roots'],[]);self.assertTrue(song.exists())
+    def test_clearing_copies_keeps_what_is_playing_and_everything_else(self):
+        s=self.s
+        for name in ('audio/old.m4a','audio/now.m4a','spectrum/now.bin','video/old.mp4','home.json'):f=self.root/name;f.parent.mkdir(exist_ok=True);f.write_bytes(b'x'*10)
+        with patch.object(s,'STORE',self.root),patch.object(s,'config',{'route':'/now.m4a'}):s.action({'action':'clearCopies'})
+        self.assertEqual(sorted(str(f.relative_to(self.root)) for f in self.root.rglob('*') if f.is_file()),['audio/now.m4a','home.json','spectrum/now.bin'])
+    def test_disconnect_never_waits_for_a_failing_client(self):
+        import spotify
+        tool=self.root/'go-librespot';tool.write_text('#!/bin/sh\nexit 1\n');tool.chmod(0o755);client=spotify.Spotify(self.root/'spotify')
+        with patch.object(spotify,'find_tool',return_value=str(tool)):
+            client.start();time.sleep(1.5);at=time.monotonic();client.disconnect();self.assertLess(time.monotonic()-at,1)
+            for _ in range(20):
+                if client.watcher is None:break
+                time.sleep(.05)
+            self.assertIsNone(client.watcher);client.start();self.assertIsNotNone(client.watcher);client.stop()
+    def test_presets_match_the_page(self):
+        import re
+        page=re.search(r"const PROFILES=\{(.*?)\};",(Path(__file__).parent/'web/app.js').read_text()).group(1)
+        self.assertEqual({k:(int(b),int(t),l=='true') for k,b,t,l in re.findall(r'(\w+):\[(-?\d+),(-?\d+),(\w+)\]',page)},self.s.PRESETS)
+
+class DemoTests(unittest.TestCase):
+    def test_demo_runs_the_real_server_with_pretend_speakers(self):
+        """In a process of its own, because the demo replaces parts of the server."""
+        code="""
+import sys,time,json;sys.path.insert(0,'scripts');import demo_server as d;s=d.s
+d.build('two',open('examples/blueprints/loft.json').read())
+def until(check):
+    end=time.monotonic()+9
+    while time.monotonic()<end:
+        if check(s.state):return
+        time.sleep(.1)
+    raise SystemExit('timed out: '+str(s.state)[:400])
+until(lambda t:t.get('playing') and t['title']=='Sunset Session (Live)')
+s.perform({'action':'preset','preset':'warm'});until(lambda t:t['rooms'][0]['bass']==2)
+s.perform({'action':'group','ids':['R1']});assert s.state['leader']=='R1';until(lambda t:t['playing'] and t['position']>1300)
+s.perform({'action':'spotifyPlay','uri':d.SONGS[0]['uri']});until(lambda t:t['source']=='spotify' and t['cover'] and t['artist']=='The Example Band')
+s.perform({'action':'playFile','id':'b','resume':True});until(lambda t:t['currentId']=='b' and t['position']>=2530)
+print(json.dumps(str(s.STORE)))
+"""
+        store=json.loads(subprocess.check_output([__import__('sys').executable,'-c',code],cwd=Path(__file__).parent,stderr=subprocess.PIPE,timeout=60));self.assertIn('playroom-demo-',store);self.assertFalse(Path(store).exists())
 
 class DrawHomeTests(unittest.TestCase):
     def setUp(self):
@@ -870,9 +976,17 @@ class IdentityTests(unittest.TestCase):
     def test_page_scripts_are_served_by_app_and_demo(self):
         import re
         here=Path(__file__).parent;scripts=re.findall(r'src="(/[a-z]+\.js)"',(here/'web/index.html').read_text());self.assertIn('/app.js',scripts)
-        for name in scripts:
-            self.assertTrue((here/'web'/name[1:]).is_file(),name)
-            for server in ('server.py','scripts/demo_server.py'):self.assertIn("'"+name+"'",(here/server).read_text())
+        import server as s
+        for name in scripts+['/','/index.html','/style.css']:self.assertIn(name,s.PAGES)
+        for name in ('/../server.py','/server.py','/app.json'):self.assertNotIn(name,s.PAGES)
+        with ThreadingHTTPServer(('127.0.0.1',0),s.Handler) as http:
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{http.server_port}/') as r:
+                    self.assertIn("frame-ancestors 'none'",r.headers['Content-Security-Policy']);self.assertIn(b'<!doctype html>',r.read())
+                with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(f'http://127.0.0.1:{http.server_port}/api/state')
+                self.assertEqual(e.exception.code,403);e.exception.close()
+            finally:http.shutdown()
 
 class MusicBoxTests(unittest.TestCase):
     def test_every_bar_and_duration(self):

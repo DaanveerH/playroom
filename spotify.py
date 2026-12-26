@@ -15,6 +15,7 @@ from library import find_tool
 LIKED='spotify:collection:tracks'
 LIKED_MOST=100          # songs queued from Liked Songs
 SIGNED_OUT='Connect Spotify first.'
+REFUSED='Spotify did not let this Mac play. It limits open source players for some accounts. Your Sonos rooms are not affected.'
 
 class SpotifyError(RuntimeError):pass
 
@@ -47,7 +48,7 @@ def picture(url):
 class Spotify:
     def __init__(self,folder):
         self.folder=folder;self.lock=threading.RLock();self.process=None;self.port=0
-        self.url='';self.ready=False;self.name='';self.error='';self.wanted=False;self.watcher=None
+        self.url='';self.ready=False;self.name='';self.error='';self.wanted=False;self.watcher=None;self.wake=threading.Event()
 
     # ---- the client process
     def signed_in(self):
@@ -81,14 +82,14 @@ class Spotify:
         with self.lock:
             self.error=''
             if not find_tool('go-librespot'):raise SpotifyError('Spotify needs go-librespot. In Terminal: brew install go-librespot')
-            self.wanted=True
-            if not (self.watcher and self.watcher.is_alive()):
+            self.wanted=True;self.wake.clear()
+            if self.watcher is None:
                 self.watcher=threading.Thread(target=self.watch,daemon=True);self.watcher.start()
     def resume(self):
         if self.signed_in() and find_tool('go-librespot'):self.start()
     def stop(self):
         with self.lock:
-            self.wanted=False;self.ready=False;self.url='';process,self.process=self.process,None
+            self.wanted=False;self.wake.set();self.ready=False;self.url='';process,self.process=self.process,None
         if process and process.poll() is None:
             process.terminate()
             try:process.wait(3)
@@ -96,32 +97,46 @@ class Spotify:
         (self.folder/'pid').unlink(missing_ok=True)
     def disconnect(self):
         self.stop();self.name='';self.error='';(self.folder/'state.json').unlink(missing_ok=True)
+    def leaving(self):
+        """Whether the watcher should end. Decided under the lock, so a new start never misses it."""
+        with self.lock:
+            if not self.wanted:self.watcher=None
+            return not self.wanted
+    def give_up(self,why):
+        with self.lock:self.error=why;self.wanted=False
     def watch(self):
         """Keep the client running while it is wanted, and notice when you have approved it."""
         failures=0
-        while self.wanted:
-            try:
+        while not self.leaving():
+            with self.lock:
+                down=self.process is None or self.process.poll() is not None
+                if self.process is not None and down:failures+=1;self.process=None;self.ready=False;self.url=''
+            if down:
+                if failures>=5:
+                    if not self.signed_in():self.give_up('Spotify keeps stopping. Try connecting again.');continue
+                    self.error='Spotify is not reachable. Trying again every minute.'
+                # Wait outside the lock, so Disconnect and quitting never wait for this.
+                if failures and self.wake.wait(min(60,2**failures)):failures=0;continue
                 with self.lock:
-                    if not self.wanted:return
-                    if not self.process or self.process.poll() is not None:
-                        self.ready=False;self.url=''
-                        if self.process is not None:failures+=1
-                        if failures>=5:self.error='Spotify keeps stopping. Disconnect, then connect again.';self.wanted=False;return
-                        if failures:time.sleep(min(20,2**failures))
-                        self.launch()
-                self.look()
-                if self.ready:failures=0
-            except SpotifyError as e:self.error=str(e);self.wanted=False;return
-            except OSError:pass   # still starting
-            time.sleep(1 if not self.ready else 5)
+                    if not self.wanted:continue
+                    try:self.launch()
+                    except SpotifyError as e:self.give_up(str(e));continue
+                    except OSError:self.give_up('go-librespot could not start. In Terminal: brew reinstall go-librespot');continue
+            try:self.look()
+            except (SpotifyError,OSError):pass   # still starting, or busy
+            if self.ready:failures=0;self.error=''
+            self.wake.wait(1 if not self.ready else 5)
     def look(self):
+        process=self.process
         waiting=self.call('GET','/auth/code',timeout=3) or {}
         url=waiting.get('url','');host=urllib.parse.urlparse(url)
-        self.url=url if host.scheme=='https' and (host.hostname or '').endswith('spotify.com') and host.hostname in ('spotify.com','www.spotify.com','accounts.spotify.com') else ''
-        self.ready=bool((self.call('GET','/',timeout=3) or {}).get('playback_ready'))
-        if self.ready and not self.name:
+        if not (host.scheme=='https' and host.hostname in ('spotify.com','www.spotify.com','accounts.spotify.com')):url=''
+        ready=bool((self.call('GET','/',timeout=3) or {}).get('playback_ready'));name=self.name
+        if ready and not name:
             name=(self.call('GET','/status',timeout=3) or {}).get('username') or ''
-            self.name=name if len(name)<20 else 'your account'   # newer accounts have a random id for a name
+            name=name if len(name)<20 else 'your account'   # newer accounts have a random id for a name
+        with self.lock:
+            if self.wanted and process is self.process:self.url,self.ready,self.name=url,ready,name   # unless you disconnected meanwhile
 
     def call(self,method,path,query=None,body=None,timeout=8):
         if not self.port:raise SpotifyError(SIGNED_OUT)
@@ -186,15 +201,20 @@ class Spotify:
     # ---- playing on this Mac
     def play_here(self,uri,volume):
         self.ask('/status');self.call('POST','/player/volume',body={'volume':volume})
-        self.call('POST','/player/play',body={'uri':uri},timeout=12)
-        end=time.monotonic()+5
-        while time.monotonic()<end:
-            now=self.now()
-            if now['playing'] and now['position']>0:return
-            time.sleep(.3)
-        try:self.call('POST','/player/stop')
+        try:self.call('POST','/player/play',body={'uri':uri},timeout=6)
+        except OSError:
+            self.hush();raise SpotifyError('Spotify did not start in time. Try again.') from None
+    def hush(self):
+        try:self.call('POST','/player/stop',timeout=3)
         except (SpotifyError,OSError):pass
-        raise SpotifyError('Spotify did not let this Mac play. It limits open source players for some accounts. Your Sonos rooms are not affected.')
+    def started(self,current=lambda:True):
+        """Whether the sound really began, within a few seconds."""
+        end=time.monotonic()+6
+        while time.monotonic()<end and current():
+            now=self.now()
+            if now['playing'] and now['position']>0:return True
+            time.sleep(.3)
+        return False
     def now(self):
         try:s=self.call('GET','/status',timeout=2) or {}
         except (OSError,SpotifyError):s={}
