@@ -6,6 +6,7 @@ Keep it lightweight. No Electron, web framework, cloud service, account, or AI s
 - `App.swift`: AppKit window, WKWebView, menu, and local controller lifecycle.
 - `NativeVideo.swift`: retained AVPlayer, speaker-clock sync, fast show/hide.
 - `LocalAudio.swift`, `local.py`: this Mac as the speaker when no Sonos is found. `local.py` answers the controller's speaker calls; the app's own audio player makes the sound and reports its position.
+- `MediaKeys.swift`, `OtherSound.swift`: media keys, headphone buttons and Control Center. Gives way to an app that starts playing later, and takes the keys back once every other app is quiet.
 - `web/`: plain HTML, CSS, and JavaScript controls, no libraries, no build step. Loaded in this order, sharing one scope: `core.js` (helpers, connection, state), `player.js`, `rooms.js`, `sound.js`, `music.js`, `link.js`, `viz.js`, `settings.js` (the settings page), `app.js` (render, keyboard, start). `setup.js` is first run. `home.js` is the clickable 3D home (plan, furniture, camera, picking) from an optional `home.json` in Application Support; `stage.js` draws it with WebGL2; `season.js` places the Christmas tree, lights and snow; `arrange.js` is the map editor.
 - `musicbox.py`: carols the app synthesises itself (public-domain tunes) into Application Support on first play.
 - `server.py`, `sonos.py`: authenticated loopback API (8776), discovery, speaker commands.

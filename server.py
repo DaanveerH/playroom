@@ -28,7 +28,8 @@ def read_config():
 config=read_config()
 config.setdefault('setup','new' if FRESH else 'done')
 lock=threading.RLock();commands=threading.Lock();scans=threading.Lock();preparations=threading.Lock();state={'connected':False,'rooms':[],'error':'Looking for speakers…'}
-rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0
+rows=[];busy='';devices=[];token=secrets.token_urlsafe(32);last_discovery=float("-inf");discovery_lock=threading.RLock();volume_set_at=0.0;grouped_at=0.0;acted_at=0.0
+poked=threading.Event()   # something was pressed: look at the speakers soon
 misses=0             # polls in a row that found no speaker
 preparation={'active':False}
 discovery='searching'   # searching, found, none, blocked (Local Network is off) or offline
@@ -221,6 +222,12 @@ def read_room(d):
     except Exception:result['online']=False
     return result
 
+SETTLE=1.5   # seconds a speaker may take to report what it was just told
+def acted(**changes):
+    """Show what a control did now, instead of after the next poll."""
+    global state,acted_at
+    acted_at=time.time();state={**state,**changes,'updated':acted_at};poked.set()
+
 def poll():
     global state,busy,last_discovery,cover_url
     previous=None
@@ -242,13 +249,15 @@ def poll():
             title=current.get('title') or now['title'] or 'Choose something to play'
             from_spotify=pos.get('TrackURI','').startswith('x-sonos-spotify:')
             if grouped_at>started:time.sleep(.3);continue  # rooms changed while reading; read again
+            if acted_at>started:time.sleep(.1);continue    # a control was pressed while reading
             if volume_set_at>started:
                 # A volume change landed while we were reading; keep it rather than snapping back.
                 newer={r['id']:r for r in state.get('rooms',[])}
                 room_states=[{**r,**{k:newer[r['id']][k] for k in ('volume','side') if k in newer.get(r['id'],{})}} for r in room_states]
                 vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
             cover_url=now['cover']
-            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':transport.get('CurrentTransportState')=='PLAYING','volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            playing=state.get('playing',False) if started-acted_at<SETTLE else transport.get('CurrentTransportState')=='PLAYING'
+            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':playing,'volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
             sample={**state,'transport':transport.get('CurrentTransportState'),'local':d.get('local'),'version':version,'empty':not route}
             remember_place(sample)
             if ran_out(previous,sample):
@@ -263,7 +272,7 @@ def poll():
             if time.monotonic()-last_discovery>15:
                 try:refresh_devices(force=True)
                 except Exception:pass
-        time.sleep(2)
+        if poked.wait(2):poked.clear();time.sleep(.3)
 
 LONG=15*60   # tracks at least this long remember where you stopped
 place_saved=0.0
@@ -546,6 +555,7 @@ def begin(row,route,target,asked,entry):
     soap(d['ip'],'AVTransport','SetAVTransportURI',InstanceID=0,CurrentURI=uri,CurrentURIMetaData=metadata)
     soap(d['ip'],'AVTransport','Play',InstanceID=0,Speed=1)
     config['current']=library.public(row);config['route']=route
+    acted(playing=True,source='local',currentId=row['id'],title=row['title'],artist='',album='',cover='',position=0,duration=0)
     if entry:config['queue']=[q for q in config['queue'] if q['key']!=entry]
     config['history']=[i for i in config.get('history',[]) if i!=row['id']][-19:]+[row['id']]
     save()
@@ -656,9 +666,10 @@ def simple(a,d):
     args={'InstanceID':0}
     if a['action']=='play':args['Speed']=1
     soap(d['ip'],'AVTransport',a['action'].capitalize(),**args)
-    if a['action']!='play' and state.get('currentId') and state.get('playing'):
-        moved=time.time()-state.get('updated',time.time())
-        remember_place({**state,'position':state.get('position',0)+max(0,min(10,moved))},now=True)
+    playing=a['action']=='play';position=state.get('position',0)
+    if state.get('playing'):position+=max(0,min(10,time.time()-state.get('updated',time.time())))
+    if not playing and state.get('currentId') and state.get('playing'):remember_place({**state,'position':position},now=True)
+    acted(playing=playing,position=position)
 
 def skip(a,d):
     # Local files form a predictable library playlist; Sonos services keep their own queue.
@@ -667,13 +678,13 @@ def skip(a,d):
         result=advance()
         if result is not None:return result
     if name=='previous' and current and state.get('position',0)>5:
-        soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(0));return   # back to the start first
+        soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(0));acted(position=0);return   # back to the start first
     if current:
         playlist=carols if current in musicbox.SONGS else rows
         index=next((i for i,r in enumerate(playlist) if r['id']==current),-1)
         if index<0:raise ValueError('Refresh your music library first.')
         return start_playback(playlist[(index+(1 if name=='next' else -1))%len(playlist)]['id'])
-    soap(d['ip'],'AVTransport',name.capitalize(),InstanceID=0)
+    soap(d['ip'],'AVTransport',name.capitalize(),InstanceID=0);acted()
 
 def set_volume(a,d):
     global state,volume_set_at
@@ -695,7 +706,7 @@ def set_mute(a,d):soap(d['ip'],'GroupRenderingControl','SetGroupMute',InstanceID
 def seek(a,d):
     pos=soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0);duration=seconds(pos.get('TrackDuration'))
     if not duration:raise ValueError('This stream cannot seek. Choose a local music file.')
-    soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(max(0,min(duration-1,int(a['seconds'])))))
+    soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(target:=max(0,min(duration-1,int(a['seconds'])))));acted(position=target)
 
 def add_bookmark(a,d):
     identity=state.get('currentId')

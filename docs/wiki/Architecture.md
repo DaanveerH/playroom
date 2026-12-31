@@ -16,6 +16,8 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `App.swift` | The window, menus, file pickers, and starting the controller. Only loads pages from `127.0.0.1:8776`. |
 | `NativeVideo.swift` | A retained AVPlayer that follows the speaker's clock. Always muted; hiding it never stops the music. |
 | `LocalAudio.swift` | This Mac's own audio player, used when no Sonos is found. Asks the controller four times a second what to do and reports its position. |
+| `MediaKeys.swift` | Tells macOS what is playing, so the media keys, headphone buttons and Control Center reach Play Room. Another app that starts playing gets them, as usual. |
+| `OtherSound.swift` | Whether another app is making sound, so the keys can come back once it is quiet: macOS leaves them with the last app that played, even paused. |
 | `server.py` | The controller: an authenticated loopback API, speaker discovery and polling, grouping, playback, sound settings. |
 | `sonos.py` | SOAP calls, SSDP discovery, the household topology, stereo pairs. |
 | `local.py` | This Mac as a speaker: answers the controller's speaker calls (play, seek, volume, position) from what `LocalAudio.swift` reports. Plays only registered, prepared audio. |

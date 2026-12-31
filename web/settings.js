@@ -77,7 +77,7 @@ const Settings=(()=>{
         group('Helpers',...[['ffmpeg','FFmpeg','Plays your files.',tools.ffmpeg],['yt-dlp','yt-dlp','Saves music from links. Update it if a site stops working.',tools.ytdlp],['go-librespot','go-librespot','Connects Spotify.',state.spotify?.installed]].map(([id,name,copy,found])=>{
           const h=state.helper||{},mine=h.name===id,b=button(mine&&h.busy?'Working…':found?'Update':'Install',()=>run('getHelper',{name:id}),found?'secondary':'primary',{'aria-label':(found?'Update ':'Install ')+name});b.disabled=!!h.busy;
           return row(name,mine&&h.error?h.error:mine&&h.done?`${name} ${h.done}.`:found?copy:copy+(tools.brew?' Not installed.':' In Terminal: brew install '+id),tools.brew?b:found?el('output',{textContent:'found'}):copyText(name,'brew install '+id))})),
-        group('Keys',...[['Play or pause','space'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 5'],['Fill the window with your rooms','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))];
+        group('Keys',...[['Play or pause','space'],['Previous, play and next, from any app','⏮ ⏯ ⏭'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 5'],['Fill the window with your rooms','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))];
     }
   };
 
