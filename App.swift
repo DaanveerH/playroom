@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var readingVideo = false, videoTicks = 0
     let audio = LocalAudio()
     var readingAudio = false, audioTicks = 0, macPlays = false
+    let keys = MediaKeys()
     var layout: ControllerLayout!
     var controllerFrame: NSRect?
     var videoFrame: NSRect?
@@ -82,9 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "")
         menu.addItem(.separator()); menu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
+        keys.send = { [weak self] action in self?.act(action) }
         ensureServices()
         loadWhenReady(attempt: 0)
-        Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.updateActivity() }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.updateActivity() }
         Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in self?.updateVideo() }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateAudio() }
     }
@@ -158,11 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
         }
     }
-    func updateAudio() {
+    func updateAudio(now: Bool = false) {
         // With no Sonos nearby this Mac is the speaker: report where the player is, hear what to do.
         // Four times a second while it plays here; every two seconds otherwise, to let the Mac rest.
         audioTicks += 1
-        guard !readingAudio, macPlays || audioTicks % 8 == 0 else { return }
+        guard now || !readingAudio && (macPlays || audioTicks % 8 == 0) else { return }
         readingAudio=true
         api("/api/action",data:audio.status) { [weak self] want in
             DispatchQueue.main.async {
@@ -198,9 +200,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             completion((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
         }.resume()
     }
+    /// A control pressed outside the page: do it, and let the sound, the page and Control Center follow at once.
+    func act(_ action: [String: Any]) {
+        let name = action["action"] as? String ?? ""; keys.asked()
+        web.evaluateJavaScript("window.controlled?.('\(name)',false)", completionHandler: nil)
+        api("/api/action", data: action) { [weak self] _ in DispatchQueue.main.async {
+            guard let self = self else { return }
+            self.keys.answered(); self.acted()
+            self.web.evaluateJavaScript("window.controlled?.('\(name)',true)", completionHandler: nil)
+        } }
+    }
+    func acted() {
+        updateAudio(now: true); updateActivity()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.updateActivity() }   // a new track takes a moment
+    }
     func updateActivity() {
+        let press = keys.press
         api("/api/state") { [weak self] state in DispatchQueue.main.async {
             guard let self = self else { return }; if state == nil { self.startControl(); self.loadWhenReady(attempt: 0) }; let playing = state?["playing"] as? Bool == true && state?["connected"] as? Bool == true
+            if press == self.keys.press { self.keys.update(state) }   // otherwise it was read before a press
             if playing && self.activity == nil { self.activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Playing local music") }
             if !playing, let activity = self.activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         } }
@@ -214,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     @objc func settings() { show(); web.evaluateJavaScript("window.openSettings?.()", completionHandler: nil) }
     @objc func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc func toggle() { api("/api/state") { [weak self] s in guard let s = s else { return }; self?.api("/api/action", data: ["action": s["playing"] as? Bool == true ? "pause" : "play"]) } }
+    @objc func toggle() { api("/api/state") { [weak self] s in guard let s = s else { return }; DispatchQueue.main.async { self?.act(["action": s["playing"] as? Bool == true ? "pause" : "play"]) } } }
     func volume(_ change: Int) { api("/api/state") { [weak self] s in guard let v = s?["volume"] as? Int else { return }; self?.api("/api/action", data: ["action":"volume", "value": max(0,min(100,v+change))]) } }
     @objc func louder() { volume(2) }
     @objc func quieter() { volume(-2) }
@@ -225,6 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "127.0.0.1", let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         if action == "reconnect" { ensureServices(); startControl(); loadWhenReady(attempt: 0) }
+        if action == "acted" { acted() }
         if action == "pin" { window.level = body["value"] as? Bool == true ? .floating : .normal }
         if action == "toggleVideo" { toggleVideo() }
         if action == "showVideo" { video.show();videoTicks = 2;updateVideo() }

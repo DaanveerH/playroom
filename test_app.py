@@ -777,7 +777,7 @@ class QueueTests(unittest.TestCase):
         def step(_=0):now['state'],now['at']=next(steps)
         step()
         with patch.object(s,'leader',return_value=speaker),patch.object(s,'devices',[speaker]),patch.object(s,'refresh_devices'),patch.object(s,'soap',side_effect=soap), \
-             patch.object(s,'start_playback') as play,patch.object(s.time,'sleep',side_effect=step):
+             patch.object(s,'start_playback') as play,patch.object(s.poked,'wait',side_effect=step):
             with self.assertRaises((StopIteration,RuntimeError)):s.poll()
             play.assert_called_once_with('b',entry='2')
     def test_carols_and_regular_files_have_separate_neighbours(self):
@@ -786,6 +786,19 @@ class QueueTests(unittest.TestCase):
             s.state['currentId']='b';s.action({'action':'next'});play.assert_called_with('a')
             s.state['currentId']=s.carols[0]['id'];s.action({'action':'previous'});play.assert_called_with(s.carols[-1]['id'])
             s.action({'action':'next'});play.assert_called_with(s.carols[1]['id'])
+    def test_a_press_shows_at_once_and_an_older_read_cannot_undo_it(self):
+        import local
+        s=self.s;s.config.update(selected=['room'],leader='room');speaker={**local.DEVICE,'id':'room','coordinator':'room'}
+        player=local.Mac();player.uri='/song';player.path='mock';player.playing=True
+        player.heard={'position':20,'sampled':time.time(),'duration':60,'playing':True};s.state.update(playing=True,position=20,updated=time.time())
+        with patch.object(s,'soap',side_effect=lambda ip,service,action,**a:player.soap(action,**a)),patch.object(s,'acted_at',0),patch.object(s,'devices',[speaker]),patch.object(s,'mac',player), \
+             patch.object(s,'leader',return_value=speaker),patch.object(s,'last_discovery',time.monotonic()),patch.object(s,'refresh_devices'),patch.object(s.poked,'wait',side_effect=StopIteration):
+            s.action({'action':'pause'});self.assertFalse(s.state['playing']);self.assertAlmostEqual(s.state['position'],20,delta=1)
+            with self.assertRaises(StopIteration):s.poll()          # the player still reports itself playing
+            self.assertFalse(s.state['playing'])
+            s.acted_at-=s.SETTLE+1
+            with self.assertRaises(StopIteration):s.poll()          # later the player has the last word
+            self.assertTrue(s.state['playing'])
     def test_poll_consumes_one_item_only_once(self):
         import local
         s=self.s;s.config.update(queue=[{'key':k,'id':i} for k,i in (('1','gone'),('2','b'),('3','a'))],selected=['room'],route='/song',current={'id':'a','title':'One'})
@@ -798,7 +811,7 @@ class QueueTests(unittest.TestCase):
             if len(calls)==3:raise StopIteration
             player.tick({'load':player.load,'seek':player.seek,'ended':True,'duration':60},True)
         with patch.object(s,'leader',return_value=speaker),patch.object(s,'devices',[speaker]),patch.object(s,'mac',player),patch.object(s,'last_discovery',time.monotonic()), \
-             patch.object(s,'start_playback',return_value={'preparing':True}) as play,patch.object(s.time,'sleep',side_effect=step), \
+             patch.object(s,'start_playback',return_value={'preparing':True}) as play,patch.object(s.poked,'wait',side_effect=step), \
              patch.object(s,'refresh_devices') as refresh,patch.object(s,'sonos_soap') as external:
             with self.assertRaises(StopIteration):s.poll()
             refresh.assert_not_called();external.assert_not_called();play.assert_called_once_with('b',entry='2')

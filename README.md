@@ -48,7 +48,7 @@ Updating from Roomtone, the app's earlier name? `./install.sh` replaces it and m
 
 ## Using it
 
-The tabs across the top are the things the app does. The bar at the bottom (play, what is playing, volume) is there on every tab. Keys `1`–`5` switch tabs, space plays or pauses, the arrow keys skip and change volume, and `⌘,` opens Settings.
+The tabs across the top are the things the app does. The bar at the bottom (play, what is playing, volume) is there on every tab. Keys `1`–`5` switch tabs, space plays or pauses, the arrow keys skip and change volume, and `⌘,` opens Settings. The keyboard's ⏮ ⏯ ⏭ keys work from any app. As with any player, they follow whatever started playing last; when that goes quiet and Play Room is still playing, they come back to it (macOS 14.4 or later).
 
 ### Listen
 

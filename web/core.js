@@ -62,7 +62,9 @@ async function api(path,data){
   throw new Error('Connection is recovering. Please try again.');
 }
 let commandCount=0;   // a state asked for before the newest command is old news
-async function command(action,extra={}){commandCount++;try{const r=await api('/api/action',{action,...extra});if(r.message)notice(r.message);return r}catch(e){notice(e.message,true);throw e}finally{commandCount++;setTimeout(refresh,350)}}
+function pressed(action){commandCount++;if(state.connected&&(action==='play'||action==='pause')){state.playing=action==='play';render()}}   // drawn at once
+window.controlled=(action,done)=>{if(!done){pressed(action);return}commandCount++;refresh();setTimeout(refresh,400)};   // a media key or the menu, by way of the app
+async function command(action,extra={}){pressed(action);try{const r=await api('/api/action',{action,...extra});if(r.message)notice(r.message);return r}catch(e){notice(e.message,true);throw e}finally{commandCount++;native({action:'acted'});setTimeout(refresh,350)}}
 function run(action,extra){return command(action,extra).catch(()=>{})}
 
 // Sliders send while you drag: one request in flight, the newest value wins.
