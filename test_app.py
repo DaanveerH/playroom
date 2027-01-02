@@ -1153,3 +1153,181 @@ class MusicBoxTests(unittest.TestCase):
 def _measured(row):return lambda self:self.check_encoded(row)
 import musicbox as _box
 for _row in _box.catalogue():setattr(MusicBoxTests,'test_encoded_'+_row['id'].replace('-','_'),_measured(_row))   # one test each, so they can run side by side
+
+
+class TrackIDTests(unittest.TestCase):
+    def setUp(self):
+        import trackid,server
+        self.ids,self.s=trackid,server
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.audio=self.root/'audio'/'example.m4a'
+        self.audio.parent.mkdir()
+        self.audio.touch()
+        self.registry=self.root/'registry.json'
+        self.registry.write_text(json.dumps({'/example.m4a':str(self.audio)}))
+        self.current={'id':'example','title':'Set'}
+        self.song={'artist':'Artist','title':'Tune (Extended Mix)','apple':'123456789','isrc':'XXABC2601234'}
+        for ctx in (patch.object(trackid,'ROOT',self.root/'Track ID'),patch.object(server,'STORE',self.root),
+                    patch.object(library,'REGISTRY',self.registry),patch.object(server,'save'),
+                    patch.object(server,'config',{'current':self.current,'route':'/example.m4a','bookmarks':{}}),
+                    patch.object(server,'state',{'connected':True,'source':'local','currentId':'example','duration':300,'position':5})):
+            ctx.start();self.addCleanup(ctx.stop)
+        self.ask={'action':'trackId','id':'example','seconds':150,'provider':'shazam'}
+
+    def test_time_window_stays_in_file(self):
+        start=self.ids.start_at
+        self.assertEqual([start(x,300) for x in (0,1,20,299)],[0,0,14,288])
+        self.assertEqual(start(6,8),0)
+        self.assertEqual(start(130,300,24),118)
+
+    def test_selected_moment_only_uses_current_registered_audio(self):
+        s=self.s
+        with patch.object(self.ids,'run',return_value={'ok':True}) as run:
+            for bad in ({'seconds':True},{'seconds':-.5},{'seconds':300},{'seconds':'12'},{'id':'old'},
+                        {'provider':'other'},{'provider':'audd'},{'provider':'audd','shareAudio':1}):
+                with self.assertRaises(ValueError):s.perform({**self.ask,**bad})
+            for change in ({'source':'spotify'},{'connected':False},{'currentId':None}):
+                with patch.dict(s.state,change),self.assertRaises(ValueError):s.perform(self.ask)
+            with patch.dict(s.config,{'current':{'id':'other'}}),self.assertRaises(ValueError):s.perform(self.ask)
+            with patch.dict(s.config,{'route':'/absent.m4a'}),self.assertRaises(ValueError):s.perform(self.ask)
+            run.assert_not_called()
+            s.perform({**self.ask,'path':'/untrusted/source','provider':'audd','shareAudio':True})
+            run.assert_called_once_with(self.audio.resolve(),150,300,'audd',None)
+            self.registry.write_text(json.dumps({'/example.m4a':str(self.root/'example.m4a')}))
+            (self.root/'example.m4a').touch()
+            with self.assertRaises(ValueError):s.perform(self.ask)
+            self.assertEqual(run.call_count,1)
+
+    def test_lookup_does_not_lock_transport_or_move_playback(self):
+        def network(*args):
+            self.assertFalse(self.s.commands.locked())
+            self.assertEqual(self.s.state['position'],5)
+            return {'attempts':[]}
+        with patch.object(self.ids,'run',side_effect=network),patch.object(self.s,'soap') as speakers:
+            self.assertEqual(self.s.perform(self.ask),{'attempts':[]})
+            speakers.assert_not_called()
+        lock=self.ids.LOCKS['shazam']
+        with lock,self.assertRaisesRegex(ValueError,'already'):self.s.perform(self.ask)
+
+    def test_pitch_retry_and_second_sample_are_the_same_speed(self):
+        ids=self.ids
+        with patch.object(ids,'sample',return_value=b'sample') as sample,patch.object(ids,'wav',return_value=b'wav'), \
+             patch.object(ids,'tuning',return_value=[.977,1.035]),patch.object(ids,'tempo',return_value=116.2), \
+             patch.object(ids,'audd') as audd,patch.object(ids,'shazam',side_effect=[None,self.song,self.song]):
+            r=self.s.perform(self.ask)
+            self.assertEqual(r['verifySpeed'],1.035)
+            second=self.s.perform({**self.ask,'verifySpeed':r['verifySpeed']})
+            self.assertEqual([(t['start'],t['speed']) for t in r['attempts']+second['attempts']],[(144,1),(144,1.035),(154,1.035)])
+            self.assertEqual(len(sample.call_args_list),2)
+            audd.assert_not_called()
+
+    def test_cap_and_cooldown_on_public_fingerprint_requests(self):
+        ids=self.ids
+        with patch.object(ids,'sample',return_value=b'x'),patch.object(ids,'wav',return_value=b'w'), \
+             patch.object(ids,'tuning',return_value=[.98,1.03]),patch.object(ids,'shazam',side_effect=[None,None,self.song]):
+            result=self.s.perform(self.ask)
+            self.assertEqual(len(result['attempts']),3)
+            self.assertNotIn('verifySpeed',result)
+        with patch.object(ids,'client',return_value='ShazamIO'),patch.object(ids,'next_fingerprint',0), \
+             patch.object(ids.subprocess,'run') as run:
+            run.return_value.stdout=b'{"limited":true}'
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError,'request limit'):ids.shazam(b'bytes')
+            run.assert_called_once()
+
+    def test_pulse_estimate_requires_a_repeating_beat(self):
+        import array
+        ids=self.ids
+        self.assertIsNone(ids.tempo(bytes(12*ids.RATE*2)))
+        tone=array.array('h',[int(20000*math.sin(i*.35)) if i%8000<790 else 0 for i in range(12*ids.RATE)])
+        self.assertAlmostEqual(ids.tempo(tone.tobytes()),120,delta=.5)
+
+    def test_second_opinion_never_retries_or_sends_metadata(self):
+        import io
+        ids=self.ids
+        opener=unittest.mock.MagicMock()
+        opener.open.return_value=io.BytesIO(b'{"status":"success","result":null}')
+        pcm=b'\x01\x00'*ids.RATE*12
+        with patch.object(ids,'sample',return_value=pcm),patch.object(ids.urllib.request,'build_opener',return_value=opener), \
+             patch.object(ids,'tuning') as tune,patch.object(ids,'shazam') as shazam,patch.dict(os.environ,{'AUDD_API_TOKEN':''}):
+            r=self.s.perform({**self.ask,'provider':'audd','shareAudio':True})
+            self.assertEqual(r['attempts'],[{'start':144,'speed':1,'match':None}])
+            opener.open.assert_called_once()
+            req=opener.open.call_args.args[0]
+            self.assertEqual(req.full_url,'https://api.audd.io/')
+            self.assertIn(ids.wav(pcm),req.data)
+            self.assertNotIn(b'example',req.data)
+            self.assertNotIn(str(self.root).encode(),req.data)
+            tune.assert_not_called();shazam.assert_not_called()
+
+    def test_service_results_only_expose_music_metadata(self):
+        ids=self.ids
+        hit=ids.shazam_match({'matches':[{'offset':80.21}],'track':{'title':self.song['title'],'subtitle':'Artist',
+            'isrc':self.song['isrc'],'hub':{'actions':[{'type':'applemusicplay','id':'123456789'}]},'url':'https://example.org'}})
+        self.assertEqual(hit,{**self.song,'spotify':'','offset':80.21})
+        spotify='A'*22
+        other=ids.audd_match({'status':'success','result':{'title':self.song['title'],'artist':'Artist','timecode':'01:20',
+            'apple_music':{'id':'123456789'},'spotify':{'id':spotify,'external_ids':{'isrc':self.song['isrc']}}}})
+        self.assertEqual(other,{**self.song,'spotify':spotify,'offset':80})
+        self.assertEqual(ids.recording('A','B','fake','/unsafe','url')['apple'],'')
+        self.assertIsNone(ids.shazam_match({'matches':[]}))
+        with self.assertRaises(ValueError):ids.shazam_match({'error':True})
+        with self.assertRaises(ValueError):ids.audd_match({'status':'error','error':{'error_code':901}})
+
+    def test_verification_failure_keeps_first_match(self):
+        ids=self.ids
+        with patch.object(ids,'sample',return_value=b'x'),patch.object(ids,'wav',return_value=b'w'), \
+             patch.object(ids,'shazam',side_effect=[self.song,ValueError('Timeout')]),patch.object(ids,'tuning') as tune:
+            result=self.s.perform({**self.ask,'seconds':299})
+            self.assertEqual(result['attempts'][0]['match'],self.song)
+            with self.assertRaisesRegex(ValueError,'Timeout'):
+                self.s.perform({**self.ask,'seconds':299,'verifySpeed':result['verifySpeed']})
+            tune.assert_not_called()
+
+    def test_cannot_redirect_verification_to_audio_upload_or_unbounded_speed(self):
+        with patch.object(self.ids,'sample') as sample:
+            for verify in ('1',True,0,-1,50,float('nan')):
+                with self.assertRaises(ValueError):self.s.perform({**self.ask,'verifySpeed':verify})
+            with self.assertRaises(ValueError):
+                self.s.perform({**self.ask,'provider':'audd','shareAudio':True,'verifySpeed':1})
+            sample.assert_not_called()
+
+    def test_named_moment_keeps_recording_at_selection(self):
+        a={**self.ask,'action':'bookmark','recording':{**self.song,'path':'/bad'}}
+        with patch.object(self.s,'leader',return_value={}),patch.object(self.s,'soap') as soap:
+            self.s.perform(a)
+            marks=self.s.config['bookmarks']['example']
+            self.assertEqual(len(marks),1)
+            self.assertEqual((marks[0]['time'],marks[0]['name']),(150,'Artist — Tune (Extended Mix)'))
+            self.assertEqual(marks[0]['recording'],{**self.song,'spotify':'','offset':None})
+            with self.assertRaises(ValueError):self.s.perform(a)
+            with self.assertRaises(ValueError):self.s.perform({**a,'id':'other'})
+            soap.assert_not_called()
+
+    def test_keyless_local_export_and_cleanup(self):
+        import wave
+        ids=self.ids
+        ids.ROOT.mkdir()
+        (ids.ROOT/'brief.txt').write_text('Additional context.')
+        with patch.object(ids,'sample',return_value=b'\x01\x00'*ids.RATE*24),patch.object(ids,'audd') as audd,patch.object(ids,'shazam') as shazam:
+            result=self.s.perform({**self.ask,'provider':'clip'})
+            self.assertEqual((result['start'],result['length'],result['extra']),(138,24,'Additional context.'))
+            clip=Path(result['path'])
+            self.assertEqual(clip.stat().st_mode&0o777,0o600)
+            with wave.open(str(clip)) as wav:self.assertEqual(wav.getnframes(),24*ids.RATE)
+            self.assertNotIn(clip.name,self.registry.read_text())
+            other=clip.with_name('keep.wav');other.touch()
+            for path in [other,clip]:os.utime(path,(1,1))
+            ids.prune_clips();self.assertFalse(clip.exists());self.assertTrue(other.exists())
+            audd.assert_not_called();shazam.assert_not_called()
+
+    @unittest.skipUnless(library.find_tool('ffmpeg'),'FFmpeg required')
+    def test_spectral_tuning_on_off_pitch_test_tone(self):
+        ids=self.ids
+        subprocess.run([library.FFMPEG,'-v','error','-y','-f','lavfi','-i','sine=frequency=851.8:duration=13','-c:a','aac',str(self.audio)],check=True)
+        pcm=ids.sample(self.audio,1,12)
+        self.assertAlmostEqual(len(pcm)/(ids.RATE*2),12,delta=.05)
+        self.assertTrue(any(abs(v-880/851.8)<.003 for v in ids.tuning(pcm)))
+        self.assertEqual(ids.tuning(bytes(len(pcm))),[])

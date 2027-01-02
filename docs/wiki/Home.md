@@ -11,3 +11,5 @@ Technical notes for people running, changing or forking Play Room. For using the
 | [Development](Development.md) | Demo server, tests, building, signing, conventions for forks |
 | [Troubleshooting](Troubleshooting.md) | Permissions, speakers not found, video and audio problems |
 | [Spotify](Spotify.md) | Connecting it, how it plays, and its limits |
+| [Mix](Mix.md) | Two local decks, playlist matching, camera controls and tempo profiles |
+| [Track ID](Track-ID.md) | Recognizing music in a local set and keeping the result |
