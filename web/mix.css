@@ -45,6 +45,8 @@ button:focus-visible,canvas:focus-visible,a:focus-visible,select:focus-visible,i
 #profile svg,#focus svg{width:16px;height:16px}
 #stage{position:relative;isolation:isolate;min-height:220px;margin:0 calc(-1 * var(--margin));overflow:hidden;background:radial-gradient(ellipse 76% 64% at 50% 48%,#16171b 0%,var(--paper) 74%)}
 body.rig-clear #stage{background:radial-gradient(ellipse 84% 58% at 50% 50%,#191d24 0%,#0e1014 54%,var(--paper) 84%)}
+body[data-rig=technics] #stage{background:radial-gradient(ellipse 78% 64% at 50% 52%,#221912 0%,#120d0a 56%,var(--paper) 85%)}
+body[data-rig=te] #stage{background:radial-gradient(ellipse 74% 62% at 50% 50%,#18191c 0%,#0b0c0e 74%)}
 body.paper-deck #stage{background:radial-gradient(ellipse 78% 66% at 50% 48%,#fdfcf9 0%,var(--paper) 76%)}
 #hardware,#poster{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;outline-offset:-3px}
 #hardware:active{cursor:grabbing}

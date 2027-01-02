@@ -41,6 +41,27 @@ const MixRig = (() => {
       mat2 rot=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
       p.xy+=rot*uv-uv;n.xy=rot*n.xy;
     }
+    // Rotary channel level pots (Varia RDM20)
+    if(part==52 || part==53) {
+      float g=part==52?live[0].y:live[1].y;
+      float angle=(g-.5)*4.2;
+      mat2 rot=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      p.xy+=rot*uv-uv;n.xy=rot*n.xy;
+    }
+    // Platter strobe dots, vinyl label marks and TP-7 motorized reel hairline
+    if((part==40 || part==41) && material!=7 && material!=12) {
+      float spin=part==40?automation.y:automation.z;
+      mat2 rot=mat2(cos(spin),sin(spin),-sin(spin),cos(spin));
+      p.xy+=rot*uv-uv;n.xy=rot*n.xy;
+    }
+    // Kinematic S-shaped tonearms: sweep smoothly across groove from 0% to 100%, park when idle
+    if(part==50 || part==51) {
+      float prog=part==50?live[2].y:live[3].y;
+      float on=part==50?lamps.x:lamps.y;
+      float angle=on>.5?mix(.02,.39,clamp(prog,0.,1.)):-.09;
+      mat2 rot=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      p.xy+=rot*uv-uv;n.xy=rot*n.xy;
+    }
     if(part==14 && material==5) color*=.24;
     if(part>=10 && part<14 && material==5) {
       float on=step(uv.x,live[part-10].x);
@@ -366,6 +387,19 @@ const MixRig = (() => {
   // intersection uses each control's own height, including the raised fader.
   function hit(plane,rig) {
     if(!plane)return;
+    if(rig&&Array.isArray(rig.hits)){
+      const [x,y]=plane(12);
+      for(const h of rig.hits){
+        if(h.r!=null){
+          const [px,py]=plane(h.z||16);
+          if(Math.hypot(px-h.cx,py-h.cy)<h.r)return {...h};
+        }else if(h.rx!=null&&h.ry!=null){
+          const hx=h.cx??h.x,hy=h.cy??h.y;
+          if(Math.abs(x-hx)<h.rx&&Math.abs(y-hy)<h.ry)return {...h};
+        }
+      }
+      return;
+    }
     const {clear,cross}=rig;
     const [fx,fy]=clear?[797,392]:[354,340.7],range=plane(16);
     if(Math.abs(range[1]-fy)<13&&Math.abs(range[0]-fx)<cross+9)
@@ -671,8 +705,10 @@ const MixRig = (() => {
       const cam=anchor.map((q,i)=>q+eye[i]*distance);
       optics={cam,eye,right,up,distance,scale,aspect};
       const a=data.left,b=data.right;
+      const progA=a.track?.duration?clamp((a.sec||0)/a.track.duration,0,1):0;
+      const progB=b.track?.duration?clamp((b.sec||0)/b.track.duration,0,1):0;
       const levels=new Float32Array([a.meter,a.gain,a.cut,a.pitch,b.meter,b.gain,b.cut,b.pitch,
-         data.master,0,0,0,data.master*.97,0,0,0,
+         data.master,progA,0,0,data.master*.97,progB,0,0,
          a.mid||0,a.high||0,0,0,b.mid||0,b.high||0,0,0]);
       const key=[data.cross,a.gain,b.gain,a.cut,b.cut,a.mid||0,a.high||0,b.mid||0,b.high||0,a.pitch,b.pitch].map(x=>Math.round(x*250)).join('/');
       if(lastShadow!==key){
@@ -699,8 +735,8 @@ const MixRig = (() => {
       gl.uniform4f(uniforms.spot,sx,sy,si,sm);
       gl.uniform4fv(uniforms.live,levels);
       gl.uniform1f(uniforms.motion,calm?0:data.beat);
-      if(force||lastLCD<0||now-lastLCD>=65) {
-        MixHardware.displays(screens,data,clear);upload(gl,1,screens.canvas,false);lastLCD=now;
+      if(force||lastLCD<0||now-lastLCD>=50) {
+        MixHardware.displays(screens,data,clear,rig.rigId,now);upload(gl,1,screens.canvas,false);lastLCD=now;
       }
       gl.drawElements(gl.TRIANGLES,solid,gl.UNSIGNED_INT,0);
       if(glass) {gl.depthMask(false);gl.drawElements(gl.TRIANGLES,glass,gl.UNSIGNED_INT,solid*4);gl.depthMask(true)}
