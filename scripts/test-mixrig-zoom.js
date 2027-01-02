@@ -43,7 +43,7 @@ function geometry(yaw,tilt,aspect,rig){
     const v=[X*w,Y*h,z],f=distance/(distance-dot(v,eye)),ax=f*dot(v,right),ay=f*dot(v,up);
     low=Math.min(low,ay);high=Math.max(high,ay);ls=Math.min(ls,ax);rs=Math.max(rs,ax);
   }
-  const S=.526*Math.max(high-low,(rs-ls)/aspect);
+  const S=.512*Math.max(high-low,(rs-ls)/aspect);
   const C=right.map((v,i)=>v*(rs+ls)*.5+up[i]*(high+low)*.5);
   return {S,C,distance};
 }
