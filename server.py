@@ -799,7 +799,7 @@ def setup_state():
 HOSTS=(f'127.0.0.1:{CONTROL_PORT}',f'localhost:{CONTROL_PORT}')
 
 # The page's files, listed once at the start. A request only ever picks from this list.
-WEB=Path(__file__).resolve().parent/'web';TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8'}
+WEB=Path(__file__).resolve().parent/'web';TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png'}
 PAGES={'/'+p.name:p for p in WEB.iterdir() if p.suffix in TYPES} if WEB.is_dir() else {}
 if '/index.html' in PAGES:PAGES['/']=PAGES['/index.html']
 

@@ -16,6 +16,7 @@ cp "$root/app.json" "$app/Contents/Resources/service/"
 cp "$root/web/"* "$app/Contents/Resources/service/web/"
 /usr/bin/swift "$root/icon.swift" "$builddir"
 /usr/bin/iconutil -c icns "$builddir/PlayRoom.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp "$builddir/AppIcon3D.png" "$app/Contents/Resources/AppIcon3D.png"
 /usr/bin/python3 "$root/install.py" "$app"
 # Sign with a stable local identity when there is one (scripts/make-signing-cert.sh), so macOS
 # remembers the Local Network permission across rebuilds. Otherwise sign ad hoc.

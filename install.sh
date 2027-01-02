@@ -43,6 +43,11 @@ if ! { /usr/bin/python3 "$root/install.py" "$app" --agent-only && start_helper; 
   exit 1
 fi
 rm -rf "$old"
+# Apply the floating transparent 3D icon directly on the bundle so Finder and the Dock keep its alpha silhouette.
+if [[ -f "$app/Contents/Resources/AppIcon3D.png" ]]; then
+  /usr/bin/swift -e 'import AppKit; let a = CommandLine.arguments; if let img = NSImage(contentsOfFile: a[1]) { _ = NSWorkspace.shared.setIcon(img, forFile: a[2], options: []) }' \
+    "$app/Contents/Resources/AppIcon3D.png" "$app" 2>/dev/null || true
+fi
 
 if [[ "$original" == 1 ]]; then   # replace the app's previous name, Roomtone; its settings have moved over
   quit Roomtone; stop_helper io.github.daanveerh.roomtone.media

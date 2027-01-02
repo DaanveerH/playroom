@@ -46,8 +46,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var runtime: [String: Any]? { guard let data = try? Data(contentsOf: support.appendingPathComponent("runtime.json")) else { return nil }; return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") {
-            NSApp.applicationIconImage = NSImage(contentsOf: icon)
+        if let url = Bundle.main.url(forResource: "AppIcon3D", withExtension: "png") ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+            let tileView = NSImageView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+            tileView.image = icon
+            tileView.imageScaling = .scaleProportionallyUpOrDown
+            tileView.wantsLayer = true
+            tileView.layer?.backgroundColor = NSColor.clear.cgColor
+            NSApp.dockTile.contentView = tileView
+            NSApp.dockTile.display()
         }
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         makeMenu()
@@ -225,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     @objc func about() {
         var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: url) {
+        if let url = Bundle.main.url(forResource: "AppIcon3D", withExtension: "png") ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: url) {
             options[.applicationIcon] = icon
         }
         NSApp.orderFrontStandardAboutPanel(options: options)
