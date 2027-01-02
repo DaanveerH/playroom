@@ -31,7 +31,10 @@ $('#connection').onclick=()=>Settings.open('speakers');$('#findSpeakers').onclic
 let momentSignature='';
 function renderMoments(){
   const marks=state.connected?state.bookmarks||[]:[],signature=JSON.stringify([marks,state.duration]);if(signature===momentSignature)return;momentSignature=signature;
-  keepFocus($('#bookmarks'),()=>$('#bookmarks').replaceChildren(...marks.map(m=>el('span',{className:'moment'},button(m.name,()=>run('seek',{seconds:m.time}),'',{title:'Play from '+clock(m.time)}),button('×',()=>run('removeBookmark',{time:m.time}),'moment-remove',{'aria-label':'Forget '+m.name})))));
+  keepFocus($('#bookmarks'),()=>$('#bookmarks').replaceChildren(...marks.map(m=>el('span',{className:'moment'},
+    button((m.recording?clock(m.time)+' · ':'')+m.name,()=>run('seek',{seconds:m.time}),'',{title:'Play from '+clock(m.time)}),
+    m.recording&&button('ID',()=>TrackID.recall(m),'quiet-button',{'aria-label':'Show saved ID for '+m.name}),
+    button('×',()=>run('removeBookmark',{time:m.time}),'moment-remove',{'aria-label':'Forget '+m.name})))));
   $('#seekMarks').replaceChildren(...(state.duration?marks.map(m=>{const t=el('i');t.style.left=m.time/state.duration*100+'%';return t}):[]));
 }
 

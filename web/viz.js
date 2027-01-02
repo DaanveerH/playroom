@@ -107,6 +107,12 @@ const Viz=(()=>{
     homeView.start();
   }
   addEventListener('resize',()=>draw(!state.playing));document.addEventListener('visibilitychange',update);
-  return {update,bandsAt,dress,levels};
+  // Project the cached spectrum onto one strip for the Track ID selector.
+  function energy(id,at){
+    if(loadedFor!==id||!data)return null;
+    const row=bands(at);
+    return avg(row,0,row.length);
+  }
+  return {update,bandsAt,dress,levels,position,energy};
 })();
 

@@ -53,9 +53,14 @@ const Settings=(()=>{
 
     music(){
       const roots=state.roots||[];
-      return ['Folders Play Room watches on this Mac.',
+      return ['Your local library and optional track recognition.',
         group('Folders',...roots.map(path=>row(path.split('/').pop()||path,path,button('Remove',()=>run('folderRemove',{path}).then(()=>loadLibrary()),'text-button',{'aria-label':'Stop looking in '+path}))),
           row(state.scanning||state.busy?'Looking for music…':`${state.libraryCount||0} music file${state.libraryCount===1?'':'s'}`,roots.length?'Removing a folder here never touches its files.':'Add a folder to start.',button('Refresh',refreshMusic),button('Add folder',addFolder,'primary'))),
+        group('Track ID',
+          row('Shazam',state.trackIdClient?'Find track sends fingerprints through '+state.trackIdClient+', an unofficial client.':'In the project folder, run ./scripts/install-track-id.sh with uv installed, or install SongRec.',
+            state.trackIdClient?el('output',{textContent:'Ready'}):copyText('Track ID installer','./scripts/install-track-id.sh')),
+          row('AudD','Select AudD for a second opinion. Each check shares up to 12 seconds of audio. The free test token has a daily limit.'),
+          row('Local clips','Copy prompt saves up to 24 seconds on this Mac. Clips older than a week are removed on launch or the next export.')),
         group('Storage',row('Prepared copies',(copies?copies+'. ':'')+'Made from your files so speakers can play them. Safe to clear; they are made again when needed.',sure('copies','Clear',async()=>{await run('clearCopies');storage()})))];
     },
 
@@ -74,7 +79,7 @@ const Settings=(()=>{
           el('img',{src:'/icon-3d.png',alt:'Play Room icon',className:'about-icon'}),
           el('div',{},el('strong',{textContent:app.name||'Play Room'}),el('span',{textContent:'Version '+(app.version||'—')}))),
         disclosure('Keyboard shortcuts',
-          el('div',{className:'settings-card'},...[['Play or pause','space'],['Media keys from any app','⏮ ⏯ ⏭'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 4'],['Fill the window in Visual','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))),
+          el('div',{className:'settings-card'},...[['Play or pause','space'],['Media keys from any app','⏮ ⏯ ⏭'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Identify a track on Listen','I'],['Listen to Visual','1 – 4'],['Fill the window in Visual','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))),
         disclosure('Helpers & diagnostics',
           el('div',{className:'settings-card'},
             row('Run setup again','Speakers, map, music and Spotify.',button('Run setup',()=>{if(!mapInUse())setup.open()})),
@@ -145,7 +150,7 @@ const Settings=(()=>{
   function close(){if(!isOpen())return;tab(back);$('#openSettings').focus({preventScroll:true})}
   function render(){
     if(!isOpen())return;
-    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,Archive.snapshot(),MusicBox.list().map(c=>c.id),state.currentId,state.helper,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.tools,state.app,state.spotify,state.layout,
+    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,Archive.snapshot(),MusicBox.list().map(c=>c.id),state.currentId,state.helper,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.trackIdClient,state.tools,state.app,state.spotify,state.layout,
       (state.rooms||[]).map(r=>[r.id,r.name,r.online,r.loudness,r.trueplay,r.calibrated,!!r.pair]),homePlan]);
     if(now===signature)return;
     const body=$('#settingsBody'),busy=document.activeElement;

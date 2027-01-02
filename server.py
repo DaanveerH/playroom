@@ -14,6 +14,8 @@ from identity import APP,CONTROL_PORT,AUDIO_PORT
 import local
 from spectrum import Spectrum
 import spotify
+import trackid
+import mixdesk
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
 DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None, 'queue':[]}
@@ -708,11 +710,49 @@ def seek(a,d):
     if not duration:raise ValueError('This stream cannot seek. Choose a local music file.')
     soap(d['ip'],'AVTransport','Seek',InstanceID=0,Unit='REL_TIME',Target=timestamp(target:=max(0,min(duration-1,int(a['seconds'])))));acted(position=target)
 
+def selected_moment(a):
+    now=state
+    identity=now.get('currentId')
+    if not (now.get('connected') and now.get('source')=='local' and identity
+            and identity==a.get('id')==config.get('current',{}).get('id') and identity not in musicbox.SONGS):
+        raise ValueError('Choose a moment in the local file that is playing.')
+    seconds=a.get('seconds');duration=now.get('duration') or 0
+    if type(seconds) is not int or not 0<=seconds<duration:
+        raise ValueError('Choose a time inside this file.')
+    return seconds,duration
+
+def identify(a):
+    provider=a.get('provider')
+    if provider not in ('shazam','audd','clip'):raise ValueError('Choose a recognition service.')
+    if provider=='audd' and a.get('shareAudio') is not True:
+        raise ValueError('Choose AudD to share an audio excerpt for this lookup.')
+    # Take a snapshot under the transport lock. The network and FFmpeg never hold it.
+    with commands:
+        at,duration=selected_moment(a)
+        route=config.get('route','')
+    try:
+        path=Path(json.loads(library.REGISTRY.read_text())[route]).resolve()
+        if path.parent!=(STORE/'audio').resolve() or route!='/'+path.name or path.suffix!='.m4a' or not path.is_file():
+            raise ValueError
+    except (OSError,TypeError,KeyError,ValueError):
+        raise ValueError('Play this file again to prepare its audio.') from None
+    return trackid.run(path,at,duration,provider,a.get('verifySpeed'))
+
 def add_bookmark(a,d):
     identity=state.get('currentId')
     if not identity:raise ValueError('Play a local file to save a moment.')
-    pos=seconds(soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)['RelTime'])
-    config['bookmarks'].setdefault(identity,[]).append({'time':pos,'name':str(a.get('name') or timestamp(pos))[:60]});save()
+    if 'seconds' in a:
+        pos,_=selected_moment(a)
+    else:pos=seconds(soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)['RelTime'])
+    marks=config['bookmarks'].setdefault(identity,[])
+    if 'seconds' in a and any(m['time']==pos for m in marks):
+        raise ValueError('A moment is already saved at this time.')
+    mark={'time':pos,'name':str(a.get('name') or timestamp(pos))[:60]}
+    if 'seconds' in a and isinstance(a.get('recording'),dict):
+        r=a['recording']
+        mark['recording']=trackid.recording(*(r.get(k) for k in ('title','artist','isrc','apple','spotify')))
+        mark['name']=(mark['recording']['artist']+' — '+mark['recording']['title'])[:120]
+    marks.append(mark);save()
 
 def remove_bookmark(a,d):
     identity=state.get('currentId')
@@ -743,6 +783,7 @@ def preset(a,d):
     if failures:raise RuntimeError('Some speakers did not update: '+', '.join(failures))
 
 ACTIONS={   # these work without a speaker
+    'trackId':identify,
     **{name:(lambda a:queue_action(a['action'],a)) for name in ('queueAdd','queueRemove','queueClear','queuePlay')},
     'scan':lambda a:rescan(),'folder':add_folder,'folderRemove':remove_folder,'clearCopies':clear_copies,
     'download':lambda a:downloader.start({k:a[k] for k in ('url','title','kind','fmt','quality','size','items','start','end') if k in a}),
@@ -754,7 +795,7 @@ ACTIONS={   # these work without a speaker
     'nativeVideoStatus':video_status,'videoOffset':set_video_offset,'localAudio':lambda a:mac.tick(a,on_mac())}
 SPEAKER={'play':simple,'pause':simple,'stop':simple,'next':skip,'previous':skip,'volume':set_volume,'mute':set_mute,'seek':seek,
     'bookmark':add_bookmark,'removeBookmark':remove_bookmark,'tune':tune,'preset':preset}
-UNHURRIED=('download','cancelDownload','dismissDownload','getHelper','scan','folder','folderRemove','clearCopies','reconnect','spotifyLogin','spotifyDisconnect')   # may take seconds, and command no playback: they must not hold up pause
+UNHURRIED=('trackId','download','cancelDownload','dismissDownload','getHelper','scan','folder','folderRemove','clearCopies','reconnect','spotifyLogin','spotifyDisconnect')   # may take seconds, and command no playback: they must not hold up pause
 
 def action(a):
     global transport_version,stop_version
@@ -768,12 +809,14 @@ def action(a):
 
 def perform(a):
     """Run one request. Only things that command the speakers wait for each other."""
+    if a.get('action')=='mixPrepare':return mixdesk.prepare(rows,a)
+    if a.get('action')=='mixPlaylist':return mixdesk.playlist(music,a.get('uri'))
     if a.get('action') in UNHURRIED:return action(a)
     if a.get('action')=='spotifyPlay':a['uris']=music.liked() if a.get('uri')==spotify.LIKED else None
     with commands:return action(a)
 
 # ---- prepared copies: made from your files, safe to delete, quick to find again
-CACHES=('audio','video','spectrum','musicbox')
+CACHES=('audio','video','spectrum','musicbox','mix-audio')
 def cache_files():
     """Every prepared copy that is not in use right now."""
     playing=Path(config.get('route') or '-').stem;shown=str((video.status or {}).get('path') or '')
@@ -782,7 +825,7 @@ def cache_files():
             if f.is_file() and f.stem.split('.')[0]!=playing.split('.')[0] and '.partial' not in f.name and str(f)!=shown:yield f
 def cache_size():return sum(f.stat().st_size for f in cache_files())
 def clear_cache():
-    if preparations.locked() or (video.status or {}).get('active'):raise ValueError('Wait until the music or video being prepared is ready, or hide the video first.')
+    if preparations.locked() or mixdesk.LOCK.locked() or (video.status or {}).get('active'):raise ValueError('Wait until the music or video being prepared is ready, or hide the video first.')
     total=0
     for f in list(cache_files()):
         try:size=f.stat().st_size;f.unlink();total+=size
@@ -794,6 +837,7 @@ logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 
 def setup_state():
     return {'setup':config.get('setup','done'),'discovery':discovery,'scanning':scanning,
+            'trackIdClient':trackid.client(),
             'helper':helper,'tools':{'brew':bool(library.find_tool('brew')),'ffmpeg':bool(library.find_tool('ffmpeg') and library.find_tool('ffprobe')),'ytdlp':bool(library.find_tool('yt-dlp'))}}
 
 HOSTS=(f'127.0.0.1:{CONTROL_PORT}',f'localhost:{CONTROL_PORT}')
@@ -822,6 +866,7 @@ class Handler(BaseHTTPRequestHandler):
         if page:
             self.send_raw(page.read_bytes(),TYPES[page.suffix],{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.sndcdn.com; connect-src 'self'; frame-ancestors 'none'"});return
         if not self.allowed():self.send_json({'error':'Open Play Room to connect.'},403);return
+        if path.path=='/api/mix':self.send_json(mixdesk.catalogue(rows));return
         if path.path=='/api/link':
             ask=urllib.parse.parse_qs(path.query)
             url=ask.get('url',[''])[0]
@@ -894,6 +939,7 @@ def main():
         sys.exit(0)
     signal.signal(signal.SIGTERM,shutdown)
     signal.signal(signal.SIGINT,shutdown)
+    trackid.prune_clips()
     scanning=True
     def first_scan():
         global rows,scanning

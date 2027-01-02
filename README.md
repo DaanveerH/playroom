@@ -14,7 +14,8 @@ Click a room to play there, tune each speaker, and watch the music move through 
 - **Your own music.** Local files and sets, typo-tolerant search, silent synced video, saving from a link with yt-dlp, and long sets that pick up where you stopped.
 - **No Sonos nearby?** It plays on this Mac instead, through whatever macOS is using (AirPods, headphones, the built-in speakers), and goes back to Sonos when it finds your speakers.
 - **Spotify, if you want it.** Switch the music tab to Spotify, search songs, albums and playlists, and play them on your rooms.
-- **Small and local.** Native macOS window, plain HTML/CSS/JS, Python standard library. No Electron, and no account or cloud unless you connect Spotify.
+- **Track ID.** Pick a time in a local mix, look up the recording and save the result with the set.
+- **Small and local.** Native macOS window, plain HTML/CSS/JS and a Python standard-library controller. Playback needs no account. Spotify, link downloads and track recognition use external services when you choose them.
 
 Play Room is an independent project for Sonos speakers. It is not made by or affiliated with Sonos.
 
@@ -55,6 +56,12 @@ The tabs across the top are the things the app does. The bar at the bottom (play
 ![Listen](docs/images/listen.png)
 
 What is playing, where, and the live spectrum. Bars are coloured by pitch: magenta bass, amber mids, cyan highs. They follow the speaker's playback position, so the bars move with what you hear. **Show video** puts a silent, synced picture above the controls (⇧⌘V).
+
+**Track ID.** While playing a local set, press **I** or click **Track ID** under the timeline. Drag the selection or type a time without interrupting playback. **Find track** uses an optional Shazam client. Tick **AudD** to send up to 12 seconds of audio for this lookup. **Save moment** keeps the recording and its links. **Copy prompt** saves a short clip locally and copies its path, timestamp and any results. See [Track ID](docs/wiki/Track-ID.md) for setup and privacy.
+
+### Mix
+
+Open **Mix** in the header to play two decks on this Mac. Choose a style, open the queue at the top right and pick two to twelve local recordings. **Load mix** keeps your order. **Tune & play** picks an order and starts the mix. Spotify playlist titles can help find your own files. Only local audio goes to the decks. [Mix controls and fitting](docs/wiki/Mix.md) explains the camera, beat matching and local tempo profiles.
 
 ### Music
 
