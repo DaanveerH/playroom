@@ -6,6 +6,7 @@
 //   view.setMode('waves')  the camera follows the music and drifts a little
 const Home=(()=>{
   const WALL=.34,NONE=[0,0,0,0],DEFAULT_VIEW={turn:165.6,tilt:47.6},FOV=34,RAD=Math.PI/180,REST=60000;
+  const ZOOM_MIN=.55,ZOOM_MAX=4;
   const TONES={wall:.227,sill:.227,stone:.18,wood:.15,soft:.19,bed:.205,dark:.07,white:.24,metal:.22,glass:.6};
   const {KIND,TYPE,G}=Stage;
   const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -83,6 +84,7 @@ const Home=(()=>{
     if(!stage){element.classList.add('no-stage');marks.textContent='3D is not available on this Mac. The room buttons still work.'}
     let home=null,rooms=[],items=[],speakers=[],walls=[],furniture=[],height=3.2,model={places:{},playing:false},signature='',cellsFor='',season=null,mode='pick',selected=null,hover=null,hoverRoom=-1,gridOn=false;
     let eye={yaw:0,pitch:.8,zoom:1},pan=[0,0],glide=null,center=[0,0],frameAt=null,camera=null,area=[0,0,30,3.2],lampsAt=[],loud=0,swirl=0,spin=0,touched=0,drag=null,raf=0,last=0,drawn=0,seconds=30,quietSince=0;
+    const pointers=new Map();let pinch=null,suppress=new Set();
     const history=new Float32Array(Stage.HISTORY*4),calm=matchMedia('(prefers-reduced-motion: reduce)');
     const api={};
     let drift=true;try{drift=localStorage.getItem('playroom-drift')!=='off'}catch{}
@@ -198,7 +200,7 @@ const Home=(()=>{
       if(season?.tree&&shown.some(r=>rooms.indexOf(r)===season.tree.room))points.push([season.tree.at[0]-mid[0],season.tree.at[1]-mid[1],season.tree.height+.7]);
       const flat=points.map(p=>[dot(p,right)*k/aspect,dot(p,up)*k,dot(p,aim)]);let far=60,sx=0,syy=0;
       for(let i=0;i<8;i++){let a=9,b=-9,c=9,d=-9;for(const p of flat){const z=Math.max(1,far+p[2]),x=p[0]/z,y=p[1]/z;a=Math.min(a,x);b=Math.max(b,x);c=Math.min(c,y);d=Math.max(d,y)}sx=-(a+b)/2;syy=-(c+d)/2;far*=Math.max((b-a)/2/.93,(d-c)/2/.90)||1}
-      const want=[mid[0],mid[1],far,sx,syy];if(!frameAt||calm.matches)frameAt=want;else{const e=1-Math.exp(-dt*3.2);frameAt=frameAt.map((v,i)=>v+(want[i]-v)*(drag&&i>2?1:e))}
+      const want=[mid[0],mid[1],far,sx,syy];if(pinch&&frameAt){}else if(!frameAt||calm.matches)frameAt=want;else{const e=1-Math.exp(-dt*3.2);frameAt=frameAt.map((v,i)=>v+(want[i]-v)*(drag&&i>2?1:e))}
       const [fx,fy,D,lx,ly]=frameAt,cx=fx+pan[0],cyy=fy+pan[1],d=D/eye.zoom;
       camera={cam:[cx-aim[0]*d,cyy-aim[1]*d,-aim[2]*d],aim,right,up,lens:[k/aspect,k,lx,ly],front:[sy,cy],pitch,k};
       return Math.hypot(want[0]-frameAt[0],want[1]-frameAt[1],want[2]-frameAt[2])>.05;
@@ -254,27 +256,77 @@ const Home=(()=>{
     const asleep=()=>!model.playing&&performance.now()-Math.max(quietSince,touched)>REST;
     function start(){if(!raf&&home&&stage){raf=requestAnimationFrame(tick)}}
 
-    // ---- pointer: drag to look around, click to play
+    // ---- pointer: drag to look around, pinch with two fingers to zoom, click to play
     function wake(){touched=performance.now();start()}
     function turnBy(dx,dy){glide=null;eye.yaw-=dx*.006;eye.pitch=clamp(eye.pitch+dy*.005,16*RAD,86*RAD);spin=clamp(spin-dx*.02,-2.4,2.4);wake()}
     function panBy(dx,dy){   // slide the map under the pointer: shift-drag or right-drag
       const k=camera?frameAt[2]/eye.zoom/(camera.k*element.clientHeight/2):.03,s=Math.sin(eye.yaw),c=Math.cos(eye.yaw),across=-dx*k,along=-dy*k/Math.max(.35,Math.sin(eye.pitch)),far=area[2]/2.2;
       glide=null;pan=[clamp(pan[0]+c*across+s*along,-far,far),clamp(pan[1]-s*across+c*along,-far,far)];wake();
     }
-    function zoomBy(factor){glide=null;eye.zoom=clamp(eye.zoom*factor,.55,4);wake()}
+    function zoomBy(factor){glide=null;eye.zoom=clamp(eye.zoom*factor,ZOOM_MIN,ZOOM_MAX);wake()}
     const refOf=item=>item&&{type:item.type,index:item.index};
-    canvas.addEventListener('pointerdown',e=>{if(e.button===1)return;canvas.setPointerCapture(e.pointerId);const slide=e.button===2||e.shiftKey,mine=!slide&&!!(api.grab&&api.grab.start(e));drag={x:e.clientX,y:e.clientY,moved:0,mine,slide};wake()});
+    function screenNorm(clientX,clientY){const r=element.getBoundingClientRect();return [r.width?(clientX-r.left)/r.width*2-1:0,r.height?1-(clientY-r.top)/r.height*2:0]}
+    // Keep the floor point under a screen position fixed while the zoom changes.
+    function placeAnchor(anchor,xn,yn,zoom){
+      if(!anchor||!frameAt||!element.clientWidth||!element.clientHeight)return false;
+      const {yaw,pitch}=api.eyeNow,sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
+      const aim=[-sy*cp,-cy*cp,-sp],right=[cy,-sy,0],up=[-sy*sp,-cy*sp,cp],k=1/Math.tan(FOV*RAD/2),aspect=element.clientWidth/element.clientHeight;
+      const [fx,fy,D,lx,ly]=frameAt,d=D/zoom,a=(xn-lx)*aspect/k,b=(yn-ly)/k,denom=sp-b*cp;
+      if(!(denom>1e-6))return false;
+      const zq=d*sp/denom,q=[a*zq*right[0]+b*zq*up[0]+(zq-d)*aim[0],a*zq*right[1]+b*zq*up[1]+(zq-d)*aim[1]],far=area[2]/2.2;
+      pan=[clamp(anchor[0]-q[0]-fx,-far,far),clamp(anchor[1]-q[1]-fy,-far,far)];
+      return true;
+    }
+    function startPinch(){
+      if(drag?.mine)api.grab?.end({type:'pointercancel'});
+      drag=null;glide=null;
+      const ids=[...pointers.keys()].slice(0,2),[a,b]=ids.map(id=>pointers.get(id)),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+      pinch={ids,anchor:floorAt(mx,my),zoom0:eye.zoom,spread0:Math.max(8,Math.hypot(a.x-b.x,a.y-b.y))};
+      wake();
+    }
+    canvas.addEventListener('pointerdown',e=>{
+      if(e.button===1)return;
+      canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(suppress.size){suppress.add(e.pointerId);return}
+      if(pointers.size===2){startPinch();return}
+      if(pointers.size>2){suppress.add(e.pointerId);return}
+      const slide=e.button===2||e.shiftKey,mine=!slide&&!!(api.grab&&api.grab.start(e));drag={x:e.clientX,y:e.clientY,moved:0,mine,slide};wake();
+    });
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('pointermove',e=>{
+      const held=pointers.get(e.pointerId);if(held){held.x=e.clientX;held.y=e.clientY}
+      if(suppress.has(e.pointerId))return;
+      if(pinch){
+        if(!pinch.ids.includes(e.pointerId))return;
+        const [a,b]=pinch.ids.map(id=>pointers.get(id));if(!a||!b)return;
+        const zoom=clamp(pinch.zoom0*Math.hypot(a.x-b.x,a.y-b.y)/pinch.spread0,ZOOM_MIN,ZOOM_MAX),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+        eye.zoom=zoom;
+        if(pinch.anchor){const [xn,yn]=screenNorm(mx,my);placeAnchor(pinch.anchor,xn,yn,zoom)}
+        wake();return;
+      }
       if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved+=Math.abs(dx)+Math.abs(dy);if(drag.mine)api.grab?.move(e);else if(drag.slide)panBy(dx,dy);else if(drag.moved>4)turnBy(dx,dy);drag.x=e.clientX;drag.y=e.clientY;wake();return}
       point(e);
     });
-    const finish=e=>{if(!drag)return;const was=drag;drag=null;if(was.mine)api.grab?.end(e);else if(was.moved<=4&&!was.slide&&e.type==='pointerup'&&!api.grab)click(e);wake()};
-    canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);
+    const finish=e=>{
+      if(!pointers.has(e.pointerId))return;
+      const wasPinch=!!pinch,mine=wasPinch&&pinch.ids.includes(e.pointerId);pointers.delete(e.pointerId);
+      if(suppress.has(e.pointerId)){suppress.delete(e.pointerId);if(!pointers.size)suppress.clear();return}
+      if(wasPinch){
+        if(mine){pinch=null;drag=null;suppress=new Set(pointers.keys())}
+        if(!pointers.size){pinch=null;drag=null;suppress.clear()}
+        wake();return;
+      }
+      if(!drag){if(!pointers.size)suppress.clear();return}
+      const was=drag;drag=null;
+      if(was.mine)api.grab?.end(e.type==='pointerup'?e:{type:'pointercancel'});else if(was.moved<=4&&!was.slide&&e.type==='pointerup'&&!api.grab)click(e);
+      if(!pointers.size)suppress.clear();
+      wake();
+    };
+    canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);canvas.addEventListener('lostpointercapture',finish);
     canvas.addEventListener('pointerleave',()=>{if(hover!==null||hoverRoom>=0){hover=null;hoverRoom=-1;start()}});
     canvas.addEventListener('dblclick',()=>{if(mode==='waves')reset()});
     canvas.addEventListener('wheel',e=>{if(!e.ctrlKey&&mode!=='waves')return;e.preventDefault();zoomBy(Math.exp(-e.deltaY*(e.ctrlKey?.012:.0022)))},{passive:false});
-    let pinch=1;canvas.addEventListener('gesturestart',e=>{e.preventDefault();pinch=e.scale});canvas.addEventListener('gesturechange',e=>{e.preventDefault();zoomBy(e.scale/pinch);pinch=e.scale});
+    let gestureScale=1;canvas.addEventListener('gesturestart',e=>{e.preventDefault();gestureScale=e.scale});canvas.addEventListener('gesturechange',e=>{e.preventDefault();const ratio=e.scale/gestureScale;gestureScale=e.scale;if(!pinch)zoomBy(ratio)});
     function point(e){
       const item=api.grab?pickItem(e.clientX,e.clientY):mode==='pick'?pickItem(e.clientX,e.clientY,'speaker'):null,was=[hover,hoverRoom].join();hover=null;hoverRoom=-1;let title='',hand=false;
       if(api.grab){hover=item?item.id:null;hand=!!item}
@@ -312,7 +364,7 @@ const Home=(()=>{
       grid(on){gridOn=!!on;start()},zoom:zoomBy,pan:panBy,
       setDrift(on){drift=on;try{localStorage.setItem('playroom-drift',on?'on':'off')}catch{}wake()}
     });
-    Object.defineProperties(api,{tree:{get:()=>season?.tree?.at||null},ready:{get:()=>!!home},drift:{get:()=>drift},asleep:{get:()=>asleep()},main:{get:()=>rooms.find(r=>live(r.id)?.on)?.id||rooms[0]?.id}});
+    Object.defineProperties(api,{tree:{get:()=>season?.tree?.at||null},ready:{get:()=>!!home},drift:{get:()=>drift},asleep:{get:()=>asleep()},main:{get:()=>rooms.find(r=>live(r.id)?.on)?.id||rooms[0]?.id},panNow:{get:()=>pan},zoomNow:{get:()=>eye.zoom}});
     return api;
   }
   return {create,block,cone,drum,CATALOGUE,inside,triangles};

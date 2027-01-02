@@ -125,6 +125,19 @@ class Spectra:
 def prepare(row,progress=None):
     file=Path(DATA)/'audio'/(row['id']+'.m4a');file.parent.mkdir(exist_ok=True);file.touch();return s.library.register(file)
 
+def identify(path,at,duration,provider,verify=None):
+    """Only synthetic results in the demo. Never run an external helper or share audio."""
+    if provider=='clip':
+        return {'path':'/demo/moment.wav','start':s.trackid.start_at(at,duration,24),'length':24,'extra':'Demo only. No file was exported.'}
+    time.sleep(.4)
+    start=s.trackid.start_at(at,duration)
+    def match(t):
+        song=s.trackid.recording('Afterglow (Sunset Mix)','The Example Band',offset=83+t-start)
+        return {'start':t,'speed':1,'match':song}
+    if verify is not None:
+        return {'provider':provider,'attempts':[match(start+10 if start+22<duration else start-10)]}
+    return {'provider':provider,'attempts':[match(start)],'verifySpeed':1 if provider=='shazam' else None}
+
 def build(setup=None,plan=None):
     """Replace everything outside the server, then start its poll loop."""
     home=Household(HOMES[setup or 'two'])
@@ -135,6 +148,7 @@ def build(setup=None,plan=None):
     s.library.need_ffmpeg=s.downloads.need_ffmpeg=lambda:None;s.downloads.tool=lambda:'/demo/yt-dlp';s.library.prepare=prepare;s.library.scan=lambda roots:list(LIBRARY)
     s.library.find_tool=lambda name:'/demo/'+name;s.musicbox.render=lambda row,progress:(Path(row['path']).parent.mkdir(exist_ok=True),Path(row['path']).touch())
     s.finder,s.downloader,s.music,s.spectra,s.cover=Links(),Downloads(),Spotify(),Spectra(),sleeve
+    s.trackid.run=identify
     s.rows=list(LIBRARY);s.config.update(roots=['/Users/you/Music'],setup='new' if setup else 'done',history=['b','a'],resume={'b':2530},bookmarks={'a':[{'time':1500,'name':'Drop'}]})
     if plan:s.HOME.write_text(plan)
     if HOMES[setup or 'two']:

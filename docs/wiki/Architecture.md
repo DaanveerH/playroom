@@ -27,12 +27,16 @@ Play Room is four small pieces that talk over localhost and your Wi-Fi.
 | `spectrum.py` | A one-time frequency map of each prepared track for the visualizers. |
 | `blueprint.py` | Checks blueprints, builds the starter layout, draws a home from setup's answers, and resizes, adds and removes rooms. |
 | `spotify.py` | Optional Spotify: runs go-librespot, asks it for search and playlists, and builds the Sonos queue entries. |
+| `trackid.py` | Extracts short windows from the current registered audio, estimates tuning, and runs the selected recognition checks. |
 | `identity.py`, `app.json` | The app's name, bundle id, version and ports, in one place. |
 | `downloads.py` | Says what a link is, and saves it with yt-dlp: one at a time, the rest in line. Unfinished pieces stay in a temporary folder. |
 | `musicbox.py` | Six carols, synthesised on first play. |
 | `web/index.html`, `style.css` | The page and its look. Tokens for colour, type and spacing are at the top of the stylesheet. |
 | `web/core.js` | Helpers, the connection to `server.py`, the one `state`, sliders. Loaded first; the files below share its scope. |
 | `web/player.js` | Tabs, transport, saved moments, video buttons, cover. |
+| `web/mix.html`, `web/mix*.js` | [Mix](Mix.md) has its own transport and WebGL scene. The shared scheduler supplies gain and bass curves to a two-deck source in `LocalAudio.swift`. The rendered sample count sets the visual clock. `mixcontrol.js` models manual gain, bass, mid, high and tempo overrides; `mixview.js` turns frames into truthful automix state; `mixpanel.js` draws the lanes, focus and operable deck controls. `mixaudio.js` and `LocalAudio.swift` apply the same manual values to the Web Audio and native engines. |
+| `mixdesk.py`, `beatgrid.py` | Library-only PCM preparation, beat and spectral estimates, optional private profiles and playlist title lookup. |
+| `web/trackid.js` | Independent time selector, match evidence, release links and local clip export. |
 | `web/link.js` | The card for a pasted link, and what is being saved. |
 | `web/rooms.js`, `sound.js`, `music.js`, `viz.js` | One tab each, and the live spectrum. |
 | `web/settings.js` | The settings page: one function per section. |
@@ -60,6 +64,7 @@ Everything personal lives in `~/Library/Application Support/Play Room` (override
 | `audio/`, `media.json` | Prepared audio and the helper's list of what it may serve |
 | `video/`, `spectrum/` | One-time video copies and frequency maps |
 | `spotify/` | The Spotify sign-in and go-librespot's settings (mode 700) |
+| `Track ID/` | Optional ShazamIO helper, exported clips and optional local text for the clipboard |
 | `runtime.json` | The controller's token for this session (mode 600) |
 | `control.log`, `media.log` | Logs |
 

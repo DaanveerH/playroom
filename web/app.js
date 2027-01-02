@@ -1,6 +1,6 @@
 'use strict';
 // Ties the page together: draw everything from the latest state, keyboard, and starting up.
-// Load order: core, player, rooms, sound, music, link, viz, settings, app. They share one scope; there is no build step.
+// Load order: core, player, rooms, sound, music, link, viz, trackid, settings, app. They share one scope; there is no build step.
 
 function renderConnection(){
   const connected=!!state.connected,onMac=(state.rooms||[]).some(r=>r.local),blocked=connected&&onMac&&['blocked','offline'].includes(state.discovery);
@@ -47,32 +47,40 @@ function render(){
   renderConnection();renderPreparation();renderPlayer();renderMoments();renderVideo();
   renderHome();renderSound();
   renderSource();renderRows();renderCarols();renderQueue();renderLink();renderDownload();
-  Settings.render();Viz.update();
+  Settings.render();Viz.update();TrackID.update();if(typeof Visual!=='undefined')Visual.update();
   if(Season.on&&!garlandRaf)garland(performance.now());   // it stops itself while hidden
 }
+
+$('#openMix').onclick=()=>{
+  if(arranger.active && arranger.dirty){notice('Save or cancel your map changes first.');return}
+  location.assign('/mix.html');
+};
 
 // ---- keyboard
 document.addEventListener('keydown',e=>{
   const typing=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName),body=document.body.classList;
   if((e.metaKey||e.ctrlKey)&&e.key===','){e.preventDefault();window.openSettings();return}
   if(e.key==='Escape'){
+    if(TrackID.visible()){e.preventDefault();TrackID.close();return}
     if(typing){e.target.blur();return}
     if(body.contains('ambient'))ambient(false);else if(body.contains('video-mode'))native({action:'hideVideo'});else if(Settings.isOpen)Settings.close();else return;
     e.preventDefault();return;
   }
   if(typing&&e.target.type!=='checkbox'||e.metaKey||e.ctrlKey||e.altKey||!state.connected)return;
+  if(e.key.toLowerCase()==='i'&&$('#playing').classList.contains('active')&&!$('#openTrackId').hidden){if(!e.repeat)$('#openTrackId').click();e.preventDefault();return}
   if(e.key===' '&&e.target.closest('button,summary,a,input'))return;   // Space presses what has the focus
   const steady={ArrowUp:()=>nudgeVolume(2),ArrowDown:()=>nudgeVolume(-2)};   // these may repeat while held
   const once={' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),v:()=>{if(state.hasVideo)$('#openVideo').click()},
-    '1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('sound'),'5':()=>tab('visual'),f:()=>{const on=!body.contains('ambient');if(on)tab('visual');ambient(on)}};
+    '1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('visual'),f:()=>{const on=!body.contains('ambient');if(on)tab('visual');ambient(on)}};
   const work=steady[e.key]||once[e.key];if(!work)return;
   e.preventDefault();if(!e.repeat||steady[e.key])work();
 });
 
 // ---- start
 dress();
-{ // ?tab=sound opens that tab, ?tab=settings&section=music that section: for links, docs and screenshots
-  const ask=new URLSearchParams(location.search),names={listen:'playing',music:'music',rooms:'speakers',sound:'sound',visual:'visual'},want=ask.get('tab');
-  if(want==='settings')Settings.open(ask.get('section'));else tab(names[want]||(Object.values(names).includes(Prefs.start)?Prefs.start:'playing'));
+{ // ?tab=rooms opens that tab, ?tab=settings&section=archive that section
+  const ask=new URLSearchParams(location.search),names={listen:'playing',music:'music',rooms:'speakers',sound:'speakers',visual:'visual'},want=ask.get('tab');
+  const start=Prefs.start==='sound'?'speakers':Prefs.start;
+  if(want==='settings')Settings.open(ask.get('section'));else tab(names[want]||(Object.values(names).includes(start)?start:'playing'));
 }
 let ticks=0;setInterval(()=>{if(!document.hidden||++ticks%5===0)refresh()},1800);refresh();   // slower while nobody is looking

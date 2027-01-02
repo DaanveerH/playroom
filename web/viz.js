@@ -23,7 +23,7 @@ const Viz=(()=>{
     if(loading)return;loading=true;
     try{
       const res=await fetch('/api/spectrum',{headers:{'X-Playroom-Token':token}});
-      if(res.status===200){meta=JSON.parse(res.headers.get('X-Spectrum'));data=new Uint8Array(await res.arrayBuffer());loadedFor=id;calibrate();message=''}
+      if(res.status===200){meta=JSON.parse(res.headers.get('X-Spectrum'));data=new Uint8Array(await res.arrayBuffer());loadedFor=id;calibrate();message='';loading=false;update();return}
       else{data=null;loadedFor='';const r=await res.json().catch(()=>({}));message=r.message||'';retry=Date.now()+2500}
     }catch{retry=Date.now()+4000}finally{loading=false}
   }
@@ -67,23 +67,27 @@ const Viz=(()=>{
   function draw(still){
     const el=$('#viz');if(!el||!el.clientWidth)return;
     const [g,w,h]=canvas(el),cw=w/BARS,ch=h/(ROWS+REFLECT+1),base=ch*ROWS,dot=Math.min(cw,ch)*.34;
+    // Hold a dim last frame when paused instead of collapsing to a blank box.
+    const hasLevels=level.some(v=>v>.01),dim=still?hasLevels?.36:.18:1;
     for(let i=0;i<BARS;i++){
-      const [R,G,B]=COLOURS[i],x=cw*(i+.5),filled=still?0:level[i]*ROWS,top=still?0:peak[i]*ROWS;
+      const [R,G,B]=COLOURS[i],x=cw*(i+.5);
+      const rest=hasLevels?level[i]*ROWS:(data?Math.max(1.2,(.14+.12*Math.sin(i*.35+1.1))*ROWS):0);
+      const filled=still?rest:level[i]*ROWS,top=still?(hasLevels?peak[i]*ROWS:0):peak[i]*ROWS;
       for(let r=0;r<ROWS;r++){
         const y=base-ch*(r+.5),amount=Math.max(0,Math.min(1,filled-r));
-        if(amount<=0){g.fillStyle='#1b1b1b';g.fillRect(x-.6,y-.6,1.2,1.2);continue}   // the empty grid: tiny specks
-        const light=.45+.55*(r/ROWS);g.fillStyle=`rgb(${R*light|0},${G*light|0},${B*light|0})`;
+        if(amount<=0){g.fillStyle='#1b1b1b';g.fillRect(x-.6,y-.6,1.2,1.2);continue}
+        const light=(.45+.55*(r/ROWS))*dim;g.fillStyle=`rgb(${R*light|0},${G*light|0},${B*light|0})`;
         g.beginPath();g.arc(x,y,dot*(.45+.55*amount),0,Math.PI*2);g.fill();
       }
-      if(top>filled+.6){const y=base-ch*(Math.min(ROWS-1,Math.floor(top))+.5);g.fillStyle='#f2f2f2';const deep=settled[i]*ch*.5;g.fillRect(x-dot*.8,y-dot*.35-deep,dot*1.6,dot*.7+deep)}   // peak cap, deeper when snow has settled
-      for(let r=0;r<REFLECT;r++){   // a faint mirror under the line
+      if(top>filled+.6){const y=base-ch*(Math.min(ROWS-1,Math.floor(top))+.5);g.fillStyle=still?'rgba(242,242,242,.38)':'#f2f2f2';const deep=settled[i]*ch*.5;g.fillRect(x-dot*.8,y-dot*.35-deep,dot*1.6,dot*.7+deep)}
+      for(let r=0;r<REFLECT;r++){
         const amount=Math.max(0,Math.min(1,filled-r));if(amount<=0)continue;
-        const y=base+ch*(r+1),fade=.22*(1-r/REFLECT);g.fillStyle=`rgba(${R},${G},${B},${fade})`;g.beginPath();g.arc(x,y,dot*.55*amount,0,Math.PI*2);g.fill();
+        const y=base+ch*(r+1),fade=.22*dim*(1-r/REFLECT);g.fillStyle=`rgba(${R},${G},${B},${fade})`;g.beginPath();g.arc(x,y,dot*.55*amount,0,Math.PI*2);g.fill();
       }
     }
     if(!still)for(const f of flakes){g.fillStyle=`rgba(225,236,250,${.25+.5*f.s})`;const r=dot*(.16+.22*f.s);g.beginPath();g.arc(f.x*cw,base-f.y*ch,r,0,Math.PI*2);g.fill()}
     g.fillStyle='#2a2a2a';g.fillRect(0,base+ch*.25,w,1);
-    const msg=$('#vizMessage');msg.textContent=still?message:'';
+    const msg=$('#vizMessage');msg.textContent=still&&!hasLevels?message:'';
   }
   // A tiny four-bar spectrum beside the name: the app's heartbeat.
   function mark(still){
@@ -96,12 +100,19 @@ const Viz=(()=>{
   function update(){
     const id=state.connected&&state.currentId?state.currentId:'';
     if(!id){data=null;loadedFor='';message=state.playing&&state.source?'Live bars need your own music files':'';draw(true);mark(true);return}
-    if(id!==loadedFor&&!loading&&Date.now()>retry){message='Listening to the track…';load(id)}
+    if(id!==loadedFor&&!loading&&Date.now()>retry){message='';load(id)}
+    if(data&&!state.playing&&!level.some(v=>v>.01)){const b=bands(position());if(b){for(let i=0;i<BARS;i++){const x=i/(BARS-1)*(b.length-1),j=Math.min(b.length-2,Math.floor(x)),f=x-j;level[i]=b[j]*(1-f)+b[j+1]*f;peak[i]=level[i]}}}
     if(!state.playing){draw(true);mark(true)}
     if(data&&state.playing&&!raf&&!setup.active){last=0;raf=requestAnimationFrame(frame)}
     homeView.start();
   }
   addEventListener('resize',()=>draw(!state.playing));document.addEventListener('visibilitychange',update);
-  return {update,bandsAt,dress,levels};
+  // Project the cached spectrum onto one strip for the Track ID selector.
+  function energy(id,at){
+    if(loadedFor!==id||!data)return null;
+    const row=bands(at);
+    return avg(row,0,row.length);
+  }
+  return {update,bandsAt,dress,levels,position,energy};
 })();
 

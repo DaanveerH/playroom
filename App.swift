@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     let video = NativeVideo()
     var readingVideo = false, videoTicks = 0
     let audio = LocalAudio()
+    let decks = DeckAudio()
+    var mixFrame: NSRect?
+    var mixState: [String:Any]?
     var readingAudio = false, audioTicks = 0, macPlays = false
     let keys = MediaKeys()
     var layout: ControllerLayout!
@@ -91,6 +94,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "")
         menu.addItem(.separator()); menu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
+        decks.report = { [weak self] generation, seconds, ended in
+            guard let self = self else { return }
+            self.mixState?["position"] = seconds
+            self.mixState?["playing"] = !ended
+            self.mixState?["updated"] = Date().timeIntervalSince1970
+            self.web.evaluateJavaScript("window.mixClock?.(\(generation),\(seconds),\(ended))", completionHandler:nil)
+        }
         keys.send = { [weak self] action in self?.act(action) }
         ensureServices()
         loadWhenReady(attempt: 0)
@@ -131,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let handle = try? FileHandle(forWritingTo: log) { handle.seekToEndOfFile(); p.standardOutput = handle; p.standardError = handle }
         try? p.run(); controlProcess = p
     }
-    func applicationWillTerminate(_ notification: Notification) { video.player.pause(); audio.player.pause(); controlProcess?.terminate() }
+    func applicationWillTerminate(_ notification: Notification) { video.player.pause(); audio.player.pause(); decks.stop(); controlProcess?.terminate() }
     func setVideoLayout(_ visible:Bool) {
         guard layout != nil,layout.videoShown != visible else { return }
         if !window.styleMask.contains(.fullScreen) {
@@ -153,8 +163,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         web.evaluateJavaScript("window.setVideoLayout?.(\(visible ? "true" : "false"))",completionHandler:nil)
         if !visible { window.makeFirstResponder(web) }
     }
-    func windowWillClose(_ notification:Notification) { video.hide() }
-    @objc func toggleVideo() { video.toggle(); videoTicks = 2; updateVideo() }
+    func windowWillClose(_ notification:Notification) {
+        video.hide()
+        if mixFrame != nil {
+            stopMix()
+            web.evaluateJavaScript("window.mixCommand?.({action:'pause'})",completionHandler:nil)
+        }
+    }
+    func stopMix() {
+        decks.stop()
+        mixState?["playing"] = false
+    }
+    func mixLayout(_ open: Bool) {
+        guard open != (mixFrame != nil) else { return }
+        if open {
+            if layout.videoShown { video.hide() }
+            mixFrame = window.frame
+            window.appearance = NSAppearance(named:.darkAqua)
+            window.backgroundColor = NSColor(srgbRed:11/255,green:11/255,blue:11/255,alpha:1)
+            if !window.styleMask.contains(.fullScreen), let area = window.screen?.visibleFrame {
+                let w = min(area.width,max(1160,window.frame.width))
+                let h = min(area.height,max(850,window.frame.height))
+                let frame = NSRect(x:min(max(area.minX,window.frame.midX-w/2),area.maxX-w),
+                                   y:min(max(area.minY,window.frame.midY-h/2),area.maxY-h),width:w,height:h)
+                window.setFrame(frame,display:true,animate:false)
+            }
+        } else {
+            stopMix()
+            mixState = nil
+            window.appearance = NSAppearance(named:.darkAqua)
+            window.backgroundColor = NSColor(srgbRed:11/255,green:11/255,blue:11/255,alpha:1)
+            if let frame = mixFrame, !window.styleMask.contains(.fullScreen) { window.setFrame(frame,display:true,animate:false) }
+            mixFrame = nil
+            updateActivity()
+        }
+    }
+    func mixCommand(_ message: [String:Any]) {
+        if let raw = try? JSONSerialization.data(withJSONObject:message), let json = String(data:raw,encoding:.utf8) {
+            web.evaluateJavaScript("window.mixCommand?.(\(json))", completionHandler:nil)
+        }
+    }
+    @objc func toggleVideo() { guard mixFrame == nil else { return }; video.toggle(); videoTicks = 2; updateVideo() }
     func updateVideo() {
         // Often while a picture is showing, now and then otherwise.
         videoTicks += 1
@@ -210,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     /// A control pressed outside the page: do it, and let the sound, the page and Control Center follow at once.
     func act(_ action: [String: Any]) {
+        if mixFrame != nil && mixState != nil { mixCommand(action); return }
         let name = action["action"] as? String ?? ""; keys.asked()
         web.evaluateJavaScript("window.controlled?.('\(name)',false)", completionHandler: nil)
         api("/api/action", data: action) { [weak self] _ in DispatchQueue.main.async {
@@ -226,9 +276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let press = keys.press
         api("/api/state") { [weak self] state in DispatchQueue.main.async {
             guard let self = self else { return }; if state == nil { self.startControl(); self.loadWhenReady(attempt: 0) }; let playing = state?["playing"] as? Bool == true && state?["connected"] as? Bool == true
-            if press == self.keys.press { self.keys.update(state) }   // otherwise it was read before a press
-            if playing && self.activity == nil { self.activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Playing local music") }
-            if !playing, let activity = self.activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
+            if press == self.keys.press { self.keys.update(self.mixState ?? state) }   // otherwise it was read before a press
+            if (playing || self.decks.active) && self.activity == nil { self.activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "Playing local music") }
+            if !playing && !self.decks.active, let activity = self.activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         } }
     }
     @objc func about() {
@@ -240,8 +290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     @objc func settings() { show(); web.evaluateJavaScript("window.openSettings?.()", completionHandler: nil) }
     @objc func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc func toggle() { api("/api/state") { [weak self] s in guard let s = s else { return }; DispatchQueue.main.async { self?.act(["action": s["playing"] as? Bool == true ? "pause" : "play"]) } } }
-    func volume(_ change: Int) { api("/api/state") { [weak self] s in guard let v = s?["volume"] as? Int else { return }; self?.api("/api/action", data: ["action":"volume", "value": max(0,min(100,v+change))]) } }
+    @objc func toggle() { if mixFrame != nil { mixCommand(["action":"toggle"]);return }; api("/api/state") { [weak self] s in guard let s = s else { return }; DispatchQueue.main.async { self?.act(["action": s["playing"] as? Bool == true ? "pause" : "play"]) } } }
+    func volume(_ change: Int) { if mixFrame != nil { mixCommand(["action":"volume","delta":change]);return }; api("/api/state") { [weak self] s in guard let v = s?["volume"] as? Int else { return }; self?.api("/api/action", data: ["action":"volume", "value": max(0,min(100,v+change))]) } }
     @objc func louder() { volume(2) }
     @objc func quieter() { volume(-2) }
     @objc func reconnect() { ensureServices(); api("/api/action", data: ["action":"reconnect"]); loadWhenReady(attempt: 0) }
@@ -250,6 +300,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "127.0.0.1", let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        if action.hasPrefix("mix") {
+            guard web.url?.path == "/mix.html", message.frameInfo.securityOrigin.port == controlPort else { return }
+            if action == "mixOpen" { mixLayout(true) }
+            if action == "mixStop" { stopMix() }
+            if action == "mixVolume", let gain = body["volume"] as? Double { decks.level = Float(min(1,max(0,gain))) }
+            if action == "mixControl" { decks.control(body) }
+            if action == "mixStart", let generation = body["generation"] as? Int {
+                do {
+                    guard audio.player.rate == 0 else { throw MixFailure.invalidPlan }
+                    mixState = ["source":"localmix","connected":true,"playing":true,"title":body["title"] as? String ?? "Mix",
+                                "artist":appName,"duration":body["duration"] as? Double ?? 0]
+                    try decks.start(body,directory:support.appendingPathComponent("mix-audio",isDirectory:true))
+                    keys.update(mixState)
+                } catch {
+                    stopMix()
+                    mixState = nil
+                    web.evaluateJavaScript("window.mixFailed?.(\(generation))",completionHandler:nil)
+                }
+            }
+            return
+        }
         if action == "reconnect" { ensureServices(); startControl(); loadWhenReady(attempt: 0) }
         if action == "acted" { acted() }
         if action == "pin" { window.level = body["value"] as? Bool == true ? .floating : .normal }
@@ -278,14 +349,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
         if action == "openData" { NSWorkspace.shared.open(support) }   // always our own folder; the page cannot name one
         if action == "localNetworkSettings", let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
-        if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https", ["support.sonos.com", "spotify.com", "www.spotify.com", "accounts.spotify.com"].contains(url.host ?? "") { NSWorkspace.shared.open(url) }
+        if action == "copyTrackText", let text = body["text"] as? String, text.utf8.count <= 32768 {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        if action == "showTrackClip", let name = body["name"] as? String,
+           name.range(of: #"^moment-[a-f0-9]{16}\.wav$"#, options: .regularExpression) != nil {
+            let file = support.appendingPathComponent("Track ID/Clips").appendingPathComponent(name)
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
+        if action == "openURL", let value = body["url"] as? String, let url = URL(string: value), url.scheme == "https",
+           ["support.sonos.com", "spotify.com", "www.spotify.com", "accounts.spotify.com",
+            "open.spotify.com", "music.apple.com", "www.beatport.com", "bandcamp.com", "musicbrainz.org"].contains(url.host ?? "") {
+            NSWorkspace.shared.open(url)
+        }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard web.url?.host == "127.0.0.1" else { return }   // not the "could not start" page
+        mixLayout(webView.url?.path == "/mix.html")
         pageReady = true
         web.evaluateJavaScript("window.setVideoLayout?.(\(layout.videoShown ? "true" : "false"))",completionHandler:nil)
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { pageReady = false; loadWhenReady(attempt: 0) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { mixLayout(false); pageReady = false; loadWhenReady(attempt: 0) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { pageReady = false; loadWhenReady(attempt: 0) }
     }

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mix · Play Room</title>
+<link rel="icon" type="image/png" href="/icon-3d.png">
+<link rel="stylesheet" href="/mix.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.6" y="4.3" width="18.8" height="15.3" rx="3.5"/><path d="M12 4.5v15"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h16M3 11h10M3 17h6M17 18V9l4-1"/><ellipse cx="14.5" cy="18" rx="2.5" ry="2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6.5 4.1a1.26 1.26 0 0 1 1.9-1.08l13 7.86a1.3 1.3 0 0 1 0 2.24l-13 7.86a1.26 1.26 0 0 1-1.9-1.08Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 4h5v16H5zm9 0h5v16h-5z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 5 11 7-11 7zM19 5v14" fill="currentColor" stroke-width="2.15"/></symbol>
+  <symbol id="i-mix" viewBox="0 0 24 24"><path d="M2 6h3c7 0 6 12 13 12h4m-4-4 4 4-4 4M2 18h3c2 0 3-1 4-3M14 8c1-1 2-2 4-2h4m-4-4 4 4-4 4"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM15 9q3 3 0 6m3-9q6 6 0 12"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M5 3v4m0 4v10M12 3v12m0 4v2m7-18v7m0 4v7M2 7h6v4H2zm7 8h6v4H9zm7-5h6v4h-6z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+</svg>
+<div class="device-toolbar" hidden>
+  <button id="desktop"><svg><use href="#i-back"/></svg> Studio</button>
+  <span>iPhone Duo</span>
+  <button id="fold"><svg><use href="#i-screen"/></svg><span>Fold</span></button>
+</div>
+<div id="device">
+<div id="screen">
+<div class="statusbar" aria-hidden="true"><b>9:41</b><b class="lens"></b><span>▮▮▮ &nbsp; 5G &nbsp; ▰</span></div>
+<main class="desk">
+  <header class="mast">
+    <div class="brand">
+      <button id="back" class="icon" aria-label="Back to Play Room" title="Back to Play Room"><svg><use href="#i-back"/></svg></button>
+      <span class="wordmark">play room</span>
+      <span class="mast-sep" aria-hidden="true">/</span>
+      <span class="mast-section">Mix</span>
+    </div>
+    <div class="style-compact" aria-label="Mix style">
+      <label class="select styleChoice">
+        <span class="style-prefix">Style</span>
+        <span id="styleName">Keinemusik</span>
+        <svg class="down"><use href="#i-chevron"/></svg>
+        <select id="styleSelect" aria-label="Mix style">
+          <option value="km">Keinemusik</option>
+          <option value="adam">Adam Port</option>
+          <option value="me">&amp;ME</option>
+          <option value="rampa">Rampa</option>
+        </select>
+      </label>
+      <button id="profile" aria-label="Open style details" title="Style and tempo model"><svg><use href="#i-tune"/></svg></button>
+    </div>
+    <div class="tools">
+      <button id="toggleControls" class="tool" aria-expanded="false" aria-controls="automix" title="Deck controls &amp; Automix · C"><svg><use href="#i-sliders"/></svg><span>Controls</span></button>
+      <button id="deviceView" class="tool" title="Preview iPhone Duo" aria-label="Preview iPhone Duo" hidden><svg><use href="#i-screen"/></svg><span>iPhone Duo</span></button>
+      <button id="crate" class="tool" aria-label="Open music queue"><svg><use href="#i-list"/></svg><span id="sourceTitle">Music</span><span id="count"></span></button>
+    </div>
+  </header>
+  <section id="stage" aria-label="DJ booth">
+    <canvas tabindex="0" id="hardware" aria-label="3D DJ controller with live controls. Drag each deck's channel fader, Bass, Mid and High knobs and Tempo fader to set manual overrides; the Controls drawer has keyboard and accessible equivalents. Drag empty space or use arrow keys to orbit. Scroll or pinch to zoom. Double-click to reset."></canvas>
+    <div id="poster" hidden></div>
+    <div id="automixStage" class="automixStage" hidden><canvas id="automixStageCanvas" aria-hidden="true"></canvas></div>
+    <div id="spotCaption" class="spot-caption" hidden aria-live="off"></div>
+    <span id="controlHint" hidden></span>
+    <div id="hint" role="status" hidden></div>
+  </section>
+  <div class="stagebar">
+    <label class="select rigChoice"><svg><use href="#i-cube"/></svg><span id="rigName">DDJ-1000-OW</span><svg class="down"><use href="#i-chevron"/></svg>
+      <select id="rig" aria-label="Equipment"><option value="ow">Off-White · DDJ-1000-OW</option><option value="clear">Transparent · CDJ-2000NXS2 × 4</option><option value="technics">Technics SL-1200MK2 × 2 + Varia RDM20</option><option value="te">Teenage Engineering TP-7 + TX-6</option></select>
+    </label>
+    <div id="views" aria-label="Visualizer views">
+      <button data-view="automix" aria-pressed="false" title="Archived full-screen automix lanes" hidden>Automix</button>
+      <button data-view="studio" aria-pressed="true">Studio</button>
+      <button data-view="top" aria-pressed="false">Top</button>
+      <button data-view="follow" aria-pressed="false" title="Follow the live handoff">Follow</button>
+    </div>
+    <button id="focus" aria-label="Expand decks" title="Expand decks · F"><svg><use href="#i-expand"/></svg></button>
+  </div>
+  <section id="automix" class="automix" aria-label="Deck controls and Automix">
+    <div class="automixHead">
+      <div class="automixTitle"><h2>Controls</h2><span id="automixMode" class="automixMode">—</span></div>
+      <span id="automixStatus" class="automixStatus">Preparing the decks…</span>
+      <details class="automixSources"><summary>Sources</summary><div id="automixSources"></div></details>
+    </div>
+    <p class="automixFocusLine"><span id="automixFocus" class="automixFocus">Preparing the decks…</span><span id="automixDetail" class="automixDetail"></span></p>
+    <canvas id="automixStrip" class="automixStrip" aria-hidden="true"></canvas>
+    <div id="automixReadout" class="automixReadout"></div>
+    <div id="deckControls" class="deckControls"></div>
+    <p id="automixLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+  </section>
+  <section class="console">
+    <div class="channel" id="channelA">
+      <div class="track"><span class="letter">A</span><strong id="trackA">Deck A</strong><small id="timeA">0:00</small></div>
+      <canvas id="waveA" aria-hidden="true"></canvas>
+    </div>
+    <div class="transport">
+      <button id="previous" class="icon" aria-label="Previous track" title="Previous track"><svg><use href="#i-next"/></svg></button>
+      <button id="play" aria-label="Play mix" title="Play mix · Space" disabled><svg><use href="#i-play"/></svg></button>
+      <button id="next" class="icon" aria-label="Go to next blend" title="Go to next blend"><svg><use href="#i-next"/></svg></button>
+    </div>
+    <div class="channel" id="channelB">
+      <div class="track"><span class="letter">B</span><strong id="trackB">Deck B</strong><small id="timeB">0:00</small></div>
+      <canvas id="waveB" aria-hidden="true"></canvas>
+    </div>
+    <div class="timeline">
+      <div class="metrics"><b id="tempo">—</b><span>BPM</span><i></i><span id="bar">BAR 01</span></div>
+      <div class="scrub">
+        <span id="current">0:00</span>
+        <div class="rail"><div id="zones"></div><input id="seek" type="range" min="0" max="1" step=".01" value="0" aria-label="Mix position"></div>
+        <span id="duration">0:00</span>
+      </div>
+      <div class="volume"><button id="mute" aria-label="Mute"><svg><use href="#i-volume"/></svg></button><input id="level" aria-label="Volume" type="range" min="0" max="1" step=".01" value=".55"></div>
+    </div>
+    <div class="blendrow"><span id="activity">Preparing the decks…</span>
+      <button id="blend" disabled><svg><use href="#i-mix"/></svg><span>Mix now</span></button>
+    </div>
+  </section>
+</main>
+<div id="homeBar"></div>
+<div class="shade" id="shade" hidden>
+  <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
+    <div class="panelHead"><h2 id="panelTitle">Music</h2><button id="close" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <div class="drawerBody" id="drawerBody"></div>
+    <div id="drawerFooter"></div>
+  </aside>
+</div>
+<div id="toast" role="status" hidden></div>
+</div></div>
+<script src="/mixplan.js"></script>
+<script src="/mixcontrol.js"></script>
+<script src="/mixview.js"></script>
+<script src="/mixrig.js"></script>
+<script src="/rigtechnics.js"></script>
+<script src="/rigte.js"></script>
+<script src="/mixhardware.js"></script>
+<script src="/mixaudio.js"></script>
+<script src="/mixpanel.js"></script>
+<script src="/mix.js"></script>
+</body>
+</html>

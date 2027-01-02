@@ -13,7 +13,7 @@ function tab(name){
 $$('nav.tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 
 // ---- player
-$('#previous').innerHTML=icon('previous');$('#next').innerHTML=icon('next');$('#play').innerHTML=icon('play');$('#miniPlay').innerHTML=icon('play');$('#mute').innerHTML=icon('volume');
+$('#previous').innerHTML=icon('previous');$('#next').innerHTML=icon('next');$('#play').innerHTML=icon('play');$('#miniPlay').innerHTML=icon('play');$('#mute').innerHTML=icon('volume');$('#openVideo').innerHTML=icon('video');
 setupSlider($('#volume'),value=>{state.volume=value;return command('volume',{value})},v=>$('#volumeValue').textContent=v,true);
 setupSlider($('#seek'),seconds=>command('seek',{seconds}),v=>$('#elapsed').textContent=clock(+v));
 $('#mute').onclick=()=>run('mute',{value:!state.muted});
@@ -31,7 +31,10 @@ $('#connection').onclick=()=>Settings.open('speakers');$('#findSpeakers').onclic
 let momentSignature='';
 function renderMoments(){
   const marks=state.connected?state.bookmarks||[]:[],signature=JSON.stringify([marks,state.duration]);if(signature===momentSignature)return;momentSignature=signature;
-  keepFocus($('#bookmarks'),()=>$('#bookmarks').replaceChildren(...marks.map(m=>el('span',{className:'moment'},button(m.name,()=>run('seek',{seconds:m.time}),'',{title:'Play from '+clock(m.time)}),button('×',()=>run('removeBookmark',{time:m.time}),'moment-remove',{'aria-label':'Forget '+m.name})))));
+  keepFocus($('#bookmarks'),()=>$('#bookmarks').replaceChildren(...marks.map(m=>el('span',{className:'moment'},
+    button((m.recording?clock(m.time)+' · ':'')+m.name,()=>run('seek',{seconds:m.time}),'',{title:'Play from '+clock(m.time)}),
+    m.recording&&button('ID',()=>TrackID.recall(m),'quiet-button',{'aria-label':'Show saved ID for '+m.name}),
+    button('×',()=>run('removeBookmark',{time:m.time}),'moment-remove',{'aria-label':'Forget '+m.name})))));
   $('#seekMarks').replaceChildren(...(state.duration?marks.map(m=>{const t=el('i');t.style.left=m.time/state.duration*100+'%';return t}):[]));
 }
 
@@ -40,7 +43,8 @@ let nativeVideo=null;
 function nativeVideoAction(action){if(!native({action}))notice('Open Play Room on your Mac to show video.')}
 function renderVideo(){
   const v=nativeVideo||state.video||{};
-  $('#openVideo').textContent=v.active?'Hide video · ⇧⌘V':'Show video · ⇧⌘V';
+  const label=v.active?'Hide video · ⇧⌘V':'Show video · ⇧⌘V';
+  $('#openVideo').setAttribute('aria-label',label);$('#openVideo').title=label;
   $('#openVideo').setAttribute('aria-pressed',String(!!v.active));
   $('#videoControls').hidden=!v.active;
   $('#videoStatus').textContent=v.message||'Sound stays on Sonos.';
