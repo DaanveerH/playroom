@@ -23,9 +23,21 @@
   const pct=v=>100*v+'%';
   const setRange=(el,val)=>{el.value=val;el.style.setProperty('--pct',pct(val/Number(el.max)))};
   const shorten=t=>t.replace(/\s*\[(?:\d+p|[48]K)\]$/i,'').replace(/^Keinemusik\s*[-–]\s*/i,'').replace(/ \(FAMFAM Liveset\)$/i,'');
+  const archiveOn=k=>{try{return localStorage.getItem('playroom-archive-'+k)==='1'}catch{return false}};
+  const paperLook=archiveOn('paperDeck'),duoEnabled=archiveOn('duoFrame'),automixEnabled=archiveOn('automixLanes'),demoEnabled=archiveOn('demoReels');
+  document.body.classList.toggle('paper-deck',paperLook);
+  if($('#deviceView'))$('#deviceView').hidden=!duoEnabled;
+  if($('[data-view=automix]'))$('[data-view=automix]').hidden=!automixEnabled;
+  const toggleControls=()=>{
+    const panel=$('#automix'),btn=$('#toggleControls');if(!panel||!btn)return;
+    const isOpen=panel.classList.toggle('open');
+    btn.setAttribute('aria-expanded',String(isOpen));
+    dirty=true;scene?.refresh();MixPanel.invalidate();
+  };
+  if($('#toggleControls'))$('#toggleControls').onclick=toggleControls;
+  const mixControls=MixControl.create();
   let id='km',source='Music',queue=[],plan=null,quick=true,scrubbing=null,manual=null,resume=false,
     loading=false,open=false,lastFocus,toastTimer,dirty=true,lastDraw=0,wasPlaying=false,startRequest=0;
-  const mixControls=MixControl.create();
   const style=()=>MixPlan.style(id,library.profiles);
   function toast(text) {
     const el=$('#toast');el.textContent=text;el.hidden=false;
@@ -79,6 +91,7 @@
   hardware.addEventListener('webglcontextrestored',initRig);
   $('#rig').onchange=()=>{
     clear=$('#rig').value==='clear';write('#rigName',clear?'TRANSPARENT':'DDJ-1000-OW');
+    document.body.classList.toggle('rig-clear',clear);
     setView('studio');
     if(scene)scene.mount(clear);else poster();
   };
@@ -108,9 +121,12 @@
   new ResizeObserver(()=>{dirty=true;scene?.refresh();MixPanel.invalidate()}).observe($('#screen'));
 
   function displayStyle(){
+    const s=style();
+    if($('#styleSelect'))$('#styleSelect').value=id;
+    if($('#styleName'))write('#styleName',s.name);
     all('[data-style]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.style===id));
-    write('#tempo',style().bpm.toFixed(1));
-    $('#profile').title=style().copy;
+    write('#tempo',s.bpm.toFixed(1));
+    $('#profile').title=s.copy;
   }
   function schedule(tracks,preserve=false) {
     const old=preserve&&plan, was=old&&MixAudio.active;
@@ -136,12 +152,14 @@
     dirty=true;wait('');
     if(was)play(time);
   }
-  all('[data-style]').forEach(b=>b.onclick=()=>{
-    if(b.dataset.style===id)return;
-    const before=id;id=b.dataset.style;
+  function switchStyle(nextId){
+    if(!nextId||nextId===id)return;
+    const before=id;id=nextId;
     try{if(plan)schedule(plan.items.map(x=>x.track),true);else displayStyle()}
     catch(e){id=before;displayStyle();error(e)}
-  });
+  }
+  if($('#styleSelect'))$('#styleSelect').onchange=e=>switchStyle(e.target.value);
+  all('[data-style]').forEach(b=>b.onclick=()=>switchStyle(b.dataset.style));
 
   async function loadQueue(list,title,highlights=true,autoplay=false,tune=false){
     if(loading)return;
@@ -333,7 +351,7 @@
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
     let c=canvas.getContext('2d');c.clearRect(0,0,w,h);
     const track=d.track,wave=track.wave,offset=track.offset+d.sec;
-    const hue=i?'#ec531e':'#252522',cursor=Math.round(w*.27);
+    const hue=i?'#ff6229':(paperLook?'#252522':'#e4e2da'),cursor=Math.round(w*.27);
     const span=Math.min(track.duration,32*60/track.bpm),step=w/(span*track.bpm/60);
     const secPerPixel=span/w;
     c.strokeStyle='#88837355';c.lineWidth=1;
@@ -375,6 +393,35 @@
     if(open && $('#curve'))curve(f.blending?f.u:0);
   }
   const idleDeck={sec:0,cut:0,meter:0,gain:0,pitch:0,track:{duration:1,title:'Play Room',wave:[]}};
+  function spotTarget(f){
+    const over=mixControls.get();
+    const coord=(deck,ctl)=>{
+      const i=deck==='B'?1:0;
+      if(ctl==='gain')return {x:clear?(i?819:774):(i?372:336),y:clear?308:253.8,label:'GAIN '+deck};
+      if(ctl==='tempo')return {x:clear?(i?1273:612):(i?686.5:223.8),y:clear?307:284.5,label:'TEMPO '+deck};
+      if(ctl==='high')return {x:clear?(i?819:774):(i?372:336),y:clear?75:79.12,label:'HIGH '+deck};
+      if(ctl==='mid')return {x:clear?(i?819:774):(i?372:336),y:clear?118:108.64,label:'MID '+deck};
+      if(ctl==='cut')return {x:clear?(i?819:774):(i?372:336),y:clear?161:138.16,label:'LOW '+deck};
+      return null;
+    };
+    for(const deck of ['A','B']){
+      for(const ctl of ['cut','mid','high','gain','tempo']){
+        if(over[deck][ctl]!=null){
+          const c=coord(deck,ctl);
+          return c?{...c,intensity:.92,manual:true,caption:c.label+'  ·  MANUAL'}:null;
+        }
+      }
+    }
+    if(!f.playing||!f.blending||!f.transition)return null;
+    const u=f.u||0;
+    if(f.bass>.12){
+      const c=coord(f.left.cut>=f.right.cut?'A':'B','cut');
+      return c?{...c,intensity:.86,manual:false,caption:c.label+'  ·  BASS SWAP'}:null;
+    }
+    const incoming=u<.5?'B':'A';
+    const c=coord(incoming,'gain');
+    return c?{...c,intensity:.78,manual:false,caption:c.label+'  ·  BLEND'}:null;
+  }
   function render(now) {
     requestAnimationFrame(render);
     let playing=MixAudio.active;
@@ -386,7 +433,14 @@
     const raw=plan?MixPlan.frame(plan,t,playing):{t,beat:0,bpm:style().bpm,cross:.5,left:idleDeck,right:idleDeck,master:0,playing:false,transition:null,blending:false,bass:0,index:0,bar:1};
     const f=mixControls.effective(raw,now/1000,playing&&scrubbing===null);
     if(plan&&(playing||force))overlay(f);
-    if(scene&&view!=='automix')scene.draw(f,now,force,still);
+    const spot=spotTarget(f);
+    const cap=$('#spotCaption');
+    if(cap){
+      const show=!!spot&&view!=='automix';
+      cap.hidden=!show;
+      if(show){cap.textContent=spot.caption;cap.classList.toggle('manual',!!spot.manual)}
+    }
+    if(scene&&view!=='automix')scene.draw(f,now,force,still,spot);
     MixPanel.update(f,plan,{playing,loading,scrubbing,manual,overrides:mixControls.get(),styleId:id,styleName:style().name,reducedMotion:still,now:now/1000,big:view==='automix'});
     wasPlaying=playing;lastDraw=now;dirty=false;
   }
@@ -507,7 +561,9 @@
           close();loadQueue(tracks,title,true,true);
         }));
       };
-      from(library.cues,'From your archive');from(library.demo,'Originals');
+      from(library.cues,'Your sets');
+      if(library.tracks.length>=2)from(library.tracks.slice(0,6),'Your library');
+      if(demoEnabled||library.tracks.length<2)from(library.demo,'Demo reels');
       if(quickList.childElementCount>1)page.append(quickList);
       const selected=node('section');
       selected.append(node('h3','Playing order'),node('p','Use the arrows to reorder. Adjust a BPM if a beat estimate sounds off.'));
@@ -702,16 +758,18 @@
     if(e.key==='ArrowRight'&&e.target!==hardware)move(MixAudio.clock()+5);
     if(e.key==='ArrowLeft'&&e.target!==hardware)move(MixAudio.clock()-5);
     if(e.key==='f')expand();
+    if(e.key==='c')toggleControls();
     if(e.key==='m')$('#mute').click();
-    if(/^[1-4]$/.test(e.key))all('[data-style]')[+e.key-1].click();
+    if(/^[1-4]$/.test(e.key))switchStyle(['km','adam','me','rampa'][+e.key-1]);
   });
   async function init(){
     initRig();MixPanel.init({actions:{deck:deckAction,cross:crossAction,control:controlAction}});displayStyle();wait('Preparing the decks…');requestAnimationFrame(render);
     try {
       library=portable?{tracks:[],demo:bundle.tracks,cues:[],profiles:bundle.profiles}:await api('/api/mix');
       displayStyle();wait('');
-      if(library.demo.length>=2)await loadQueue(library.demo,'Originals',true);
-      else if(library.cues.length>=2)await loadQueue(library.cues,'From your archive',true);
+      if(library.cues.length>=2)await loadQueue(library.cues,'Your sets',true);
+      else if(library.tracks.length>=2)await loadQueue(library.tracks.slice(0,4),'Your library',true);
+      else if((demoEnabled||portable)&&library.demo.length>=2)await loadQueue(library.demo,'Demo reels',true);
       else write('#activity','Open Music to choose recordings.');
     }catch(e){wait('');error(e);write('#activity','Open Music to choose recordings.')}
   }

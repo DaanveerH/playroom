@@ -179,8 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if open {
             if layout.videoShown { video.hide() }
             mixFrame = window.frame
-            window.appearance = NSAppearance(named:.aqua)
-            window.backgroundColor = NSColor(srgbRed:0.978,green:0.975,blue:0.957,alpha:1)
+            window.appearance = NSAppearance(named:.darkAqua)
+            window.backgroundColor = NSColor(srgbRed:11/255,green:11/255,blue:11/255,alpha:1)
             if !window.styleMask.contains(.fullScreen), let area = window.screen?.visibleFrame {
                 let w = min(area.width,max(1160,window.frame.width))
                 let h = min(area.height,max(850,window.frame.height))

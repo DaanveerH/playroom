@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Mix · Play Room</title>
+<link rel="icon" type="image/png" href="/icon-3d.png">
 <link rel="stylesheet" href="/mix.css">
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
-  <symbol id="i-vinyl" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="5.7" stroke="none" fill="var(--paper)"/><circle cx="16" cy="16" r="1.7" fill="currentColor" stroke="none"/><path d="M5.1 14a11 11 0 0 1 8-8.6M8 14a8 8 0 0 1 5.6-5.8M26.9 18a11 11 0 0 1-8 8.6M24 18a8 8 0 0 1-5.6 5.8" stroke="var(--paper)" stroke-width=".86"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
   <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.6" y="4.3" width="18.8" height="15.3" rx="3.5"/><path d="M12 4.5v15"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h16M3 11h10M3 17h6M17 18V9l4-1"/><ellipse cx="14.5" cy="18" rx="2.5" ry="2"/></symbol>
@@ -23,7 +23,7 @@
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
   <symbol id="i-tune" viewBox="0 0 24 24"><path d="M5 3v4m0 4v10M12 3v12m0 4v2m7-18v7m0 4v7M2 7h6v4H2zm7 8h6v4H9zm7-5h6v4h-6z"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
 </svg>
 <div class="device-toolbar" hidden>
   <button id="desktop"><svg><use href="#i-back"/></svg> Studio</button>
@@ -37,27 +37,35 @@
   <header class="mast">
     <div class="brand">
       <button id="back" class="icon" aria-label="Back to Play Room" title="Back to Play Room"><svg><use href="#i-back"/></svg></button>
-      <svg class="record"><use href="#i-vinyl"/></svg>
-      <span>Play Room</span>
+      <span class="wordmark">play room</span>
+      <span class="mast-sep" aria-hidden="true">/</span>
+      <span class="mast-section">Mix</span>
+    </div>
+    <div class="style-compact" aria-label="Mix style">
+      <label class="select styleChoice">
+        <span class="style-prefix">Style</span>
+        <span id="styleName">Keinemusik</span>
+        <svg class="down"><use href="#i-chevron"/></svg>
+        <select id="styleSelect" aria-label="Mix style">
+          <option value="km">Keinemusik</option>
+          <option value="adam">Adam Port</option>
+          <option value="me">&amp;ME</option>
+          <option value="rampa">Rampa</option>
+        </select>
+      </label>
+      <button id="profile" aria-label="Open style details" title="Style and tempo model"><svg><use href="#i-tune"/></svg></button>
     </div>
     <div class="tools">
-      <button id="deviceView" class="tool" title="Preview iPhone Duo" aria-label="Preview iPhone Duo"><svg><use href="#i-screen"/></svg><span>iPhone Duo</span></button>
+      <button id="toggleControls" class="tool" aria-expanded="false" aria-controls="automix" title="Deck controls &amp; Automix · C"><svg><use href="#i-sliders"/></svg><span>Controls</span></button>
+      <button id="deviceView" class="tool" title="Preview iPhone Duo" aria-label="Preview iPhone Duo" hidden><svg><use href="#i-screen"/></svg><span>iPhone Duo</span></button>
       <button id="crate" class="tool" aria-label="Open music queue"><svg><use href="#i-list"/></svg><span id="sourceTitle">Music</span><span id="count"></span></button>
     </div>
   </header>
-  <section class="styleRow" aria-label="Mix style">
-    <div id="styles">
-      <button data-style="km" aria-pressed="true">Keinemusik</button>
-      <button data-style="adam" aria-pressed="false">Adam Port</button>
-      <button data-style="me" aria-pressed="false">&amp;ME</button>
-      <button data-style="rampa" aria-pressed="false">Rampa</button>
-    </div>
-    <button id="profile" aria-label="Open style details" title="Style and tempo model"><svg><use href="#i-tune"/></svg></button>
-  </section>
   <section id="stage" aria-label="DJ booth">
-    <canvas tabindex="0" id="hardware" aria-label="Illustrative 3D DJ controller with live controls. Drag each deck's channel fader, Bass, Mid and High knobs and Tempo fader to set manual overrides; the Automix panel below has keyboard and accessible equivalents. Lighting, shadows and camera moves do not affect the sound. Drag empty space or use arrow keys to orbit. Scroll or use plus and minus to zoom. Double-click to reset."></canvas>
+    <canvas tabindex="0" id="hardware" aria-label="3D DJ controller with live controls. Drag each deck's channel fader, Bass, Mid and High knobs and Tempo fader to set manual overrides; the Controls drawer has keyboard and accessible equivalents. Drag empty space or use arrow keys to orbit. Scroll or pinch to zoom. Double-click to reset."></canvas>
     <div id="poster" hidden></div>
     <div id="automixStage" class="automixStage" hidden><canvas id="automixStageCanvas" aria-hidden="true"></canvas></div>
+    <div id="spotCaption" class="spot-caption" hidden aria-live="off"></div>
     <span id="controlHint" hidden></span>
     <div id="hint" role="status" hidden></div>
   </section>
@@ -66,20 +74,16 @@
       <select id="rig" aria-label="Equipment"><option value="ow">Off-White · DDJ-1000-OW</option><option value="clear">Transparent · CDJ-2000NXS2 × 4</option></select>
     </label>
     <div id="views" aria-label="Visualizer views">
-      <button data-view="automix" aria-pressed="false" title="Show the automix lanes and the control in motion">Automix</button>
+      <button data-view="automix" aria-pressed="false" title="Archived full-screen automix lanes" hidden>Automix</button>
       <button data-view="studio" aria-pressed="true">Studio</button>
       <button data-view="top" aria-pressed="false">Top</button>
-      <button data-view="side" aria-pressed="false">Front</button>
-      <button data-view="rear" aria-pressed="false">Rear</button>
-      <button data-view="mixer" aria-pressed="false">Mixer</button>
-      <button data-view="detail" aria-pressed="false">Detail</button>
       <button data-view="follow" aria-pressed="false" title="Follow the live handoff">Follow</button>
     </div>
-    <button id="focus" aria-label="Expand decks" title="Expand decks"><svg><use href="#i-expand"/></svg></button>
+    <button id="focus" aria-label="Expand decks" title="Expand decks · F"><svg><use href="#i-expand"/></svg></button>
   </div>
-  <section id="automix" class="automix" aria-label="Automix">
+  <section id="automix" class="automix" aria-label="Deck controls and Automix">
     <div class="automixHead">
-      <div class="automixTitle"><h2>Automix</h2><span id="automixMode" class="automixMode">—</span></div>
+      <div class="automixTitle"><h2>Controls</h2><span id="automixMode" class="automixMode">—</span></div>
       <span id="automixStatus" class="automixStatus">Preparing the decks…</span>
       <details class="automixSources"><summary>Sources</summary><div id="automixSources"></div></details>
     </div>

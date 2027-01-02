@@ -15,7 +15,7 @@ const MixRig = (() => {
   layout(location=3) in vec2 uv;
   layout(location=4) in vec2 flags;
   uniform vec3 target, eye, rightAxis, upAxis;
-  uniform vec4 lens, desk, automation;
+  uniform vec4 lens, desk, automation, lamps;
   uniform vec4 live[6];
   uniform float motion;
   out vec3 world, n, color;
@@ -41,14 +41,26 @@ const MixRig = (() => {
       mat2 rot=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
       p.xy+=rot*uv-uv;n.xy=rot*n.xy;
     }
-    if(part==14 && material==5) color*=.27;
+    if(part==14 && material==5) color*=.24;
     if(part>=10 && part<14 && material==5) {
       float on=step(uv.x,live[part-10].x);
-      color*=.24+.88*on;
+      color*=.22+.9*on;
+    }
+    // Honest lamps: PLAY steady when playing, dim when paused; CUE only on active decks; unused lamps dark.
+    if(part==38 && material==5) color*=.22;
+    if((part==36 || part==37) && material==5) {
+      float on=part==36?lamps.z:lamps.w;
+      color*=.24+.86*on;
+    }
+    if((part==42 || part==43) && material==5) {
+      float on=part==42?lamps.x:lamps.y;
+      color*=.20+.95*on;
     }
     if(part>=20 && part<36) {
+      float dLive=(part-20)<8?lamps.x:lamps.y;
       float hit=abs(mod(floor(motion),8.)-float((part-20)%8));
-      color=mix(color,vec3(1.),(hit<.1?.46:.03)*live[(part-20)/8].y);
+      float activePad=(hit<.1&&dLive>.5)?1.:0.;
+      color=mix(color*.34,mix(color,vec3(1.),.48),activePad);
     }
     world=p;
     #ifdef DEPTH_ONLY
@@ -66,7 +78,7 @@ const MixRig = (() => {
   flat in int material;
   flat in int part;
   uniform vec3 camera;
-  uniform vec4 desk, automation;
+  uniform vec4 desk, automation, spot;
   uniform sampler2D plate, lcd, fascia;
   uniform highp sampler2DShadow shadeMap;
   ${illumination}
@@ -128,8 +140,13 @@ const MixRig = (() => {
     }
     if(material==5) {
       float edge=smoothstep(.38,1.,N.z);
-      float glow=(part>=20?max(.0,1.-length(coord)/17.):.12);
+      float glow=(part>=20&&part<36?max(.0,1.-length(coord)/17.):.12);
       vec3 rubber=base*(.72+.29*edge)+.1*glow+vec3(.035)*pow(1.-max(.0,dot(N,V)),2.);
+      if(spot.z>.01){
+        float dSpot=length(world.xy-spot.xy);
+        float dim=mix(1.,.56,spot.z*smoothstep(52.,165.,dSpot));
+        rubber*=dim;
+      }
       frag=vec4(rubber*mix(1.,softShadow(N),.39),1.);return;
     }
     if(material==6 || material==11) {
@@ -203,6 +220,15 @@ const MixRig = (() => {
     if(material==0 || material==1 || material==8 || material==10) c*=vec3(1.,1.,1.006);
     if(material==13) c=mix(c,base,.54);
     c*=softShadow(N);
+    // Light the hand: softly dim the surrounding chassis and illuminate the active moving control.
+    if(spot.z>.01){
+      float dSpot=length(world.xy-spot.xy);
+      float falloff=smoothstep(48.,175.,dSpot);
+      float ring=exp(-pow((dSpot-12.)/14.,2.))*(1.-smoothstep(0.,36.,dSpot));
+      vec3 haloCol=mix(vec3(1.,.54,.18),vec3(.96,.98,1.),spot.w);
+      c*=mix(1.,.55,spot.z*falloff);
+      c+=haloCol*ring*.24*spot.z;
+    }
     frag=vec4(c,alpha);
   }`;
 
@@ -387,7 +413,7 @@ const MixRig = (() => {
     const shadow=program(gl,true),cast={};
     for(let name of ['live','automation','desk'])cast[name]=gl.getUniformLocation(shadow,name);
     const p=program(gl), uniforms={};
-    for(let name of ['target','eye','rightAxis','upAxis','lens','desk','live','automation','motion','camera','lcd','plate','fascia'])
+    for(let name of ['target','eye','rightAxis','upAxis','lens','desk','live','automation','lamps','spot','motion','camera','lcd','plate','fascia'])
       uniforms[name]=gl.getUniformLocation(p,name);
     const vertices=gl.createBuffer(),indices=gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,vertices);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
@@ -454,7 +480,7 @@ const MixRig = (() => {
       let {width:w,depth:h,clear}=rig;
       view=next;
       // yaw, inclination, scale, horizontal and vertical focus in desk space
-      goal=({studio:[-.105,.57,1,.5,.5],top:[0,0,1,.5,.5],
+      goal=({studio:[-.105,.54,1,.5,.5],top:[0,0,1,.5,.5],
         rear:[Math.PI-.13,1.27,1.04,.5,.5],side:[.38,1.08,1.01,.5,.52],mixer:[-.12,.44,clear?2.9:1.85,.5,.535],
         left:[-.32,.96,clear?3.8:2.32,clear?.294:.195,clear?.625:.49],
         detail:[.32,.96,clear?3.8:2.32,clear?.70:.792,clear?.625:.49]})[next] || goal;
@@ -485,7 +511,7 @@ const MixRig = (() => {
         let v=[X*w,Y*h,z],f=distance/(distance-dot(v,eye)),ax=f*dot(v,right),ay=f*dot(v,up);
         low=Math.min(low,ay);high=Math.max(high,ay);ls=Math.min(ls,ax);rs=Math.max(rs,ax);
       }
-      const S=.526*Math.max(high-low,(rs-ls)/aspect);
+      const S=.512*Math.max(high-low,(rs-ls)/aspect);
       const C=right.map((v,i)=>v*(rs+ls)*.5+up[i]*(high+low)*.5);
       return {w,h,right,up,eye,distance,scale:S/zoom,C,z0:clear?-14:-10};
     }
@@ -611,7 +637,7 @@ const MixRig = (() => {
       e.preventDefault();goal[index]+=(['ArrowLeft','ArrowUp','-'].includes(e.key)?-1:1)*.11;
       goal[1]=clamp(goal[1],0,1.49);goal[2]=clamp(goal[2],.68,6);manual();
     });
-    function draw(data,now,force=false,calm=false) {
+    function draw(data,now,force=false,calm=false,spotInfo=null) {
       if(!rig||!element.clientWidth||!element.clientHeight)return;
       let ratio=clamp(window.devicePixelRatio||1,1.45,2.4);
       let W=Math.min(3400,Math.round(element.clientWidth*ratio)),H=Math.round(W*element.clientHeight/element.clientWidth);
@@ -639,7 +665,7 @@ const MixRig = (() => {
         let v=[X*w,Y*h,z],f=distance/(distance-dot(v,eye)),ax=f*dot(v,right),ay=f*dot(v,up);
         low=Math.min(low,ay);high=Math.max(high,ay);ls=Math.min(ls,ax);rs=Math.max(rs,ax);
       }
-      scale=.526*Math.max(high-low,(rs-ls)/aspect)/zoom;
+      scale=.512*Math.max(high-low,(rs-ls)/aspect)/zoom;
       const anchor=target.map((q,i)=>q+(right[i]*(rs+ls)+up[i]*(high+low))*.5/zoom);
       const cam=anchor.map((q,i)=>q+eye[i]*distance);
       optics={cam,eye,right,up,distance,scale,aspect};
@@ -662,6 +688,14 @@ const MixRig = (() => {
       gl.uniform3fv(uniforms.rightAxis,right);gl.uniform3fv(uniforms.upAxis,up);
       gl.uniform4f(uniforms.lens,distance/(scale*aspect),distance/scale,distance,0);
       gl.uniform4f(uniforms.automation,data.cross*2-1,data.left.sec*3.49,data.right.sec*3.49,0);
+      const aLive=data.playing&&a.gain>.02?1:0,bLive=data.playing&&b.gain>.02?1:0;
+      const aCue=a.item?1:0,bCue=b.item?1:0;
+      gl.uniform4f(uniforms.lamps,aLive,bLive,aCue,bCue);
+      const sx=spotInfo&&Number.isFinite(spotInfo.x)?spotInfo.x:w*.5;
+      const sy=spotInfo&&Number.isFinite(spotInfo.y)?spotInfo.y:h*.5;
+      const si=spotInfo?clamp(spotInfo.intensity||0,0,1):0;
+      const sm=spotInfo&&spotInfo.manual?1:0;
+      gl.uniform4f(uniforms.spot,sx,sy,si,sm);
       gl.uniform4fv(uniforms.live,levels);
       gl.uniform1f(uniforms.motion,calm?0:data.beat);
       if(force||lastLCD<0||now-lastLCD>=65) {

@@ -89,19 +89,21 @@ const MixHardware = (() => {
       }
       const w=wide?3.2:tempo?1.9:2.8;
       box(x,y,.02,wide?range:w,wide?w:range,.45,.4,'#111013',0,0,.18);
+      // Park unused channel faders cleanly at zero (bottom of travel) instead of half open.
+      const fy=(!wide&&!tempo&&part===0)?y+travel*.5:y;
       let cw=wide?10:tempo?18.4:20.5,ch=wide?20:tempo?19.8:9;
-      face(x+3.2,y+4.2,1,cw+22,ch+21,14,[0,0,1,1],0,part);
-      box(x,y,.48,wide?2.1:cw*.56,wide?ch*.56:2.2,8,.55,'#313137',0,part);
-      box(x,y,7.4,cw,ch,7.6,1.05,clear?'#f8f4de':black,3,part,1);
-      box(x,y,15,cw-.4,ch-.4,.84,.48,clear?ivory:charcoal,3,part);
+      face(x+3.2,fy+4.2,1,cw+22,ch+21,14,[0,0,1,1],0,part);
+      box(x,fy,.48,wide?2.1:cw*.56,wide?ch*.56:2.2,8,.55,'#313137',0,part);
+      box(x,fy,7.4,cw,ch,7.6,1.05,clear?'#f8f4de':black,3,part,1);
+      box(x,fy,15,cw-.4,ch-.4,.84,.48,clear?ivory:charcoal,3,part);
       if(!clear){
-        for(let v of [-1,1])box(x+(wide?v*cw*.35:0),y+(wide?0:v*ch*.35),15.81,wide?2.6:cw,wide?ch:tempo?4:2.3,.65,.4,'#15141b',3,part);
-        box(x,y,15.91,wide?1.15:cw,wide?ch:1.12,.21,.18,'#fffdf8',5,part,.1);
+        for(let v of [-1,1])box(x+(wide?v*cw*.35:0),fy+(wide?0:v*ch*.35),15.81,wide?2.6:cw,wide?ch:tempo?4:2.3,.65,.4,'#15141b',3,part);
+        box(x,fy,15.91,wide?1.15:cw,wide?ch:1.12,.21,.18,'#fffdf8',5,part,.1);
       }
     }
-    function key(x,y,w,h,text='',rim=null,size=2.8) {
+    function key(x,y,w,h,text='',rim=null,size=2.8,part=0) {
       shadow(x,y,w,h,.95,.42,1.35,.53);
-      box(x,y,.02,w+.6,h+.55,1,.78,rim||'#322f34',rim?5:0);
+      box(x,y,.02,w+.6,h+.55,1,.78,rim||'#322f34',rim?5:0,part);
       const body=clear?'#faf0c7':'#13131b';
       box(x,y,1,w-.7,h-.6,1.85,.72,body,3,0,.55);
       if(clear || !text)return;
@@ -112,10 +114,10 @@ const MixHardware = (() => {
       label(text,x,y+.08,size,rim||'#e9e9ed',700,'Arial',w-3);
       face(x,y,2.87,w-1.6,h-1.55,1,[(x-(w-1.6)/2)/width,(y-(h-1.55)/2)/depth,(w-1.6)/width,(h-1.55)/depth]);
     }
-    function roundKey(x,y,r,s='',halo=null,size=3.4) {
+    function roundKey(x,y,r,s='',halo=null,size=3.4,part=0) {
       under(x,y,r);
       const ri=r-(halo?Math.min(3,r*.19):.55);
-      lathe(x,y,[r,1,r,2.3,r-.6,2.95,ri,2.95],halo||'#423f42',halo?5:3,0,60);
+      lathe(x,y,[r,1,r,2.3,r-.6,2.95,ri,2.95],halo||'#423f42',halo?5:3,part,60);
       lathe(x,y,[ri,2.2,ri-.35,3.55,ri-.76,4,0,4],clear?ivory:'#121218',8,0,68);
       if(!clear&&s){
         rect(x,y,r*1.39,r*.64,'#17171d');
@@ -191,9 +193,9 @@ const MixHardware = (() => {
       label('CUE / LOOP  DEL',dx+23.8,217.8,2.7);key(dx+23.8,224.2,15.6,7.4,'MEMORY');
       label('SEARCH',dx+31.4,234.7);roundKey(dx+23.8,245,5.84,'◀◀');roundKey(dx+39.8,245,5.84,'▶▶');
       label('CUE / LOOP CALL',dx+31.4,255.7,2.8);
-      roundKey(dx+31.4,281.4,17.7,'CUE','#ffbb36',4.2);
+      roundKey(dx+31.4,281.4,17.7,'CUE','#ffbb36',4.2,36+i);
       label('PLAY / PAUSE',dx+31.4,307.6,3.05);
-      roundKey(dx+31.4,328.5,17.7,'▶ / Ⅱ','#30efac',4.2);
+      roundKey(dx+31.4,328.5,17.7,'▶ / Ⅱ','#30efac',4.2,42+i);
       label('PAD MODE',dx+106,262.9);line(dx+62,262.9,dx+95,262.9);line(dx+117,262.9,dx+153,262.9);
       label('PAGE',dx+172.5,262.9);key(dx+165,270,10.8,7.4,'◀','#ff6448');key(dx+179.5,270,10.8,7.4,'▶','#ff6448');
       label('◀   SAMPLER BANK   ▶',dx+172.6,277.3,2.43);
@@ -242,9 +244,9 @@ const MixHardware = (() => {
         }
         line(x+13.2,80,x+13.2,138);label('EQ',x+13.8,109.1,2.5);
         meter(x-14.05,115.1,part?part-2:4,10,7.13);
-        dial(x,173.7,'COLOR',part?part+6:0,['LOW','HI']);arc(x,173.7,9.1,ink,1.03,2.26,7.16);
+        dial(x,173.7,'COLOR',0,['LOW','HI']);arc(x,173.7,9.1,ink,1.03,2.26,7.16);
         label([3,1,2,4][i],x,196.8,8.7);
-        key(x,207.6,25.1,7.35,'CUE',led,3.23);label('TAP',x,215,2.6);
+        key(x,207.6,25.1,7.35,'CUE',part?led:null,3.23,part?36+(part-2):38);label('TAP',x,215,2.6);
         fader(x,253.8,part);
         label('A    THRU    B',x,286.7,2.68);selector(x,298.2);
       }
@@ -508,8 +510,9 @@ const MixHardware = (() => {
       jog(cx,268,index);
       for(let j=0;j<3;j++)key(left+120+j*35,392,20.6,10);
       for(let j of [0,1]){
-        roundKey(left+34,325+j*51,21.7,'',j?'#6af1cd':'#ffe196');
-        roundKey(left+68+j*22,380,8.1,'','#ddefe0');
+        const activePlayer=index<2;
+        roundKey(left+34,325+j*51,21.7,'',activePlayer?(j?'#6af1cd':'#ffe196'):null,3.4,activePlayer?(j?42+index:36+index):38);
+        roundKey(left+68+j*22,380,8.1,'',activePlayer?'#ddefe0':null,3.4,activePlayer?0:38);
       }
       box(left+288,307,-15,33.4,156,15,3,'#b4b5a8');
       for(let j=-1;j<=1;j++)box(left+288+j*8,307,.1,2,123,.5,.4,'#616067');
@@ -521,7 +524,7 @@ const MixHardware = (() => {
       for(let j=0;j<4;j++){
         const x=left+81+j*45,part=j===1||j===2?j+1:0;
         for(let [k,y] of [32,75,118,161,206].entries()){
-          const kp=k===3&&part?part+4:k===4&&part?part+6:k===2&&part?(part===2?15:17):k===1&&part?(part===2?16:18):0;
+          const kp=k===3&&part?part+4:k===2&&part?(part===2?15:17):k===1&&part?(part===2?16:18):0;
           knob(x,y,k===4?11.1:8.8,kp);
         }
         box(x-15,128,-18,6.2,171,18,1.8,'#292b35');
