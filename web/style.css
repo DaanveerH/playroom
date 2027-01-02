@@ -279,13 +279,34 @@ progress::-webkit-progress-value{border-radius:2px;background:repeating-linear-g
 .mark-room.on,.mark-speaker.on{color:#fff}
 .waves .mark-room.quiet{display:none}
 .no-stage .marks{display:grid;place-items:center;color:var(--muted)}
-#visual.active{display:flex;flex-direction:column;height:100%}
-.waves{flex:1;height:auto;min-height:300px;margin-top:0}
-.visual-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3);flex-wrap:wrap}.visual-bar .legend{padding:0}
-.view-tools{display:flex;align-items:center;gap:var(--s1)}
-/* only the rooms */
-.ambient header,.ambient nav.tabs,.ambient .garland,.ambient .player-bar,.ambient .visual-bar,.ambient .marks{display:none}
-.ambient main{padding:0}.ambient #visual.active{max-width:none}.ambient .home{margin:0;border:0;border-radius:0}
+#visual.active{display:flex;flex-direction:column;height:100%;gap:var(--s3)}
+.visual-stage-wrap{position:relative;flex:1;min-height:340px;display:flex;border-radius:var(--r-card);overflow:hidden;border:1px solid var(--line);background:var(--well)}
+.visual-stage-wrap .home.waves{flex:1;height:100%;min-height:0;margin:0;border:0;border-radius:0}
+.visual-deck-stage{position:relative;flex:1;width:100%;height:100%;background:radial-gradient(ellipse 76% 64% at 50% 48%,#16171b 0%,#080809 74%)}
+.visual-deck-stage[data-rig=clear]{background:radial-gradient(ellipse 84% 58% at 50% 50%,#191d24 0%,#0e1014 54%,#080809 84%)}
+.visual-deck-stage[data-rig=technics]{background:radial-gradient(ellipse 78% 64% at 50% 52%,#221912 0%,#120d0a 56%,#090807 85%)}
+.visual-deck-stage[data-rig=te]{background:radial-gradient(ellipse 74% 62% at 50% 50%,#18191c 0%,#0b0c0e 74%)}
+#visualDeckCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#visualDeckCanvas:active{cursor:grabbing}
+.house-legend{position:absolute;top:14px;left:14px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.house-ch{font:500 10.5px/1 var(--mono);letter-spacing:.04em;color:var(--muted);background:rgba(11,11,13,.78);border:1px solid var(--line-strong);border-radius:6px;padding:6px 9px;backdrop-filter:blur(8px)}
+.house-ch.on{color:var(--text);border-color:var(--line-control)}
+.visual-spot{position:absolute;left:14px;bottom:14px;z-index:3;pointer-events:none;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#f4f2ec;background:rgba(12,12,14,.86);border:1px solid rgba(255,138,43,.5);border-radius:6px;padding:7px 11px;backdrop-filter:blur(8px)}
+.visual-spot.manual{border-color:rgba(255,255,255,.7);color:#fff}
+.visual-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:3;pointer-events:none;font:11px var(--mono);color:var(--text);background:rgba(14,14,16,.88);border:1px solid var(--line-strong);border-radius:7px;padding:6px 11px;white-space:nowrap}
+.visual-inset{position:absolute;right:14px;bottom:14px;z-index:4;width:184px;height:112px;padding:0;border-radius:9px;overflow:hidden;border:1px solid var(--line-strong);background:rgba(12,12,14,.88);box-shadow:0 10px 28px #000a;display:flex;align-items:flex-end;justify-content:flex-start}
+.visual-inset:hover{border-color:var(--accent);background:rgba(18,18,22,.92)}
+.visual-inset .stage{pointer-events:none}
+.visual-inset .marks{display:none}
+.visual-inset.inset-deck{width:auto;height:auto;padding:8px 12px;backdrop-filter:blur(10px)}
+.visual-inset-label{position:relative;z-index:2;font:500 10px/1 var(--mono);letter-spacing:.04em;color:var(--text);background:rgba(10,10,12,.76);padding:5px 8px;border-radius:0 6px 0 0;backdrop-filter:blur(6px)}
+.visual-inset.inset-deck .visual-inset-label{background:none;padding:0}
+.visual-rig-select{min-height:28px;font:12px var(--mono);padding:0 26px 0 9px;background-color:var(--surface);border:1px solid var(--line-strong)}
+.visual-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3);flex-wrap:wrap}
+.view-tools{display:flex;align-items:center;gap:var(--s2)}
+/* only the stage */
+.ambient header,.ambient nav.tabs,.ambient .garland,.ambient .player-bar,.ambient .visual-bar,.ambient .marks,.ambient .visual-inset,.ambient .house-legend{display:none}
+.ambient main{padding:0}.ambient #visual.active{max-width:none;gap:0}.ambient .visual-stage-wrap{border:0;border-radius:0}
 /* editing the map: the map, the tools, nothing else */
 .arranging #groupLabel,.arranging #soundBlock{display:none}
 .arranging .home{height:max(260px,calc(100vh - 470px))}

@@ -47,7 +47,7 @@ function render(){
   renderConnection();renderPreparation();renderPlayer();renderMoments();renderVideo();
   renderHome();renderSound();
   renderSource();renderRows();renderCarols();renderQueue();renderLink();renderDownload();
-  Settings.render();Viz.update();TrackID.update();
+  Settings.render();Viz.update();TrackID.update();if(typeof Visual!=='undefined')Visual.update();
   if(Season.on&&!garlandRaf)garland(performance.now());   // it stops itself while hidden
 }
 

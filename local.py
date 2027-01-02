@@ -52,7 +52,8 @@ class Mac:
             live=bool(heard) and heard['playing'] and time.time()-heard['sampled']<FRESH
             return {'CurrentTransportState':'PLAYING' if live else 'PAUSED_PLAYBACK' if self.path else 'STOPPED'}
         elif action=='GetPositionInfo':
-            return {'TrackURI':self.uri,'RelTime':timestamp(self.position()),'TrackDuration':timestamp(heard.get('duration',0)),'TrackMetaData':''}
+            pos=self.position()
+            return {'TrackURI':self.uri,'RelTime':timestamp(pos),'PositionExact':round(pos,3),'TrackDuration':timestamp(heard.get('duration',0)),'TrackMetaData':''}
         elif action in ('GetGroupVolume','GetVolume'):return {'CurrentVolume':str(self.volume)}
         elif action in ('SetGroupVolume','SetVolume'):self.volume=max(0,min(100,int(args['DesiredVolume'])))
         elif action=='GetGroupMute':return {'CurrentMute':'1' if self.muted else '0'}
@@ -80,7 +81,7 @@ class Mac:
             if action=='GetTransportInfo':
                 self.playing=now['playing'];return {'CurrentTransportState':'PLAYING' if now['playing'] else 'PAUSED_PLAYBACK'}
             art=''.join(f'<{tag}>{escape(value)}</{tag}>' for tag,value in (('dc:title',now['title']),('dc:creator',now['artist']),('upnp:album',now['album']),('upnp:albumArtURI',now['cover'] or '')) if value)
-            return {'TrackURI':'x-sonos-spotify:'+now['uri'],'RelTime':timestamp(now['position']),'TrackDuration':timestamp(now['duration']),
+            return {'TrackURI':'x-sonos-spotify:'+now['uri'],'RelTime':timestamp(now['position']),'PositionExact':round(float(now['position'] or 0),3),'TrackDuration':timestamp(now['duration']),
                     'TrackMetaData':f'<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item>{art}</item></DIDL-Lite>'}
         if action in ('SetGroupVolume','SetVolume','SetGroupMute'):
             if action=='SetGroupMute':self.muted=bool(int(args['DesiredMute']))
