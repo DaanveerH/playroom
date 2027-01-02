@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 let token=location.hash.slice(1)||sessionStorage.getItem('playroom-token')||'';
 sessionStorage.setItem('playroom-token',token);history.replaceState(null,'',location.pathname+location.search);
 let state={}, editing=new Set(), libraryItems=[], noticeTimer, queryVersion=0;
-const paths={play:'M8 5v14l11-7z',pause:'M7 5h3v14H7z M14 5h3v14h-3z',previous:'M6 5v14 M18 5L8 12l10 7z',next:'M18 5v14 M6 5l10 7-10 7z',volume:'M4 9v6h4l5 4V5L8 9z M17 8c3 2 3 6 0 8',mute:'M4 9v6h4l5 4V5L8 9z M17 9l5 6 M22 9l-5 6'};
+const paths={play:'M8 5v14l11-7z',pause:'M7 5h3v14H7z M14 5h3v14h-3z',previous:'M6 5v14 M18 5L8 12l10 7z',next:'M18 5v14 M6 5l10 7-10 7z',volume:'M4 9v6h4l5 4V5L8 9z M17 8c3 2 3 6 0 8',mute:'M4 9v6h4l5 4V5L8 9z M17 9l5 6 M22 9l-5 6',video:'M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M16 10l5-3v10l-5-3z'};
 function icon(n){return `<svg viewBox="0 0 24 24" fill="${['play','pause'].includes(n)?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[n]}"></path></svg>`}
 function clock(n){n=Math.max(0,Math.floor(n||0));return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`:`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`}
 function fill(el){
@@ -36,6 +36,23 @@ const Prefs={
   setStart(tab){Prefs.start=tab;localStorage.setItem('playroom-start',tab)}
 };
 if(Prefs.pinned)native({action:'pin',value:true});
+
+// Retired themes, legacy views and built-in demos. Everything stays off until switched on in Settings › Archive.
+const Archive=(()=>{
+  const KEYS=['christmas','musicBox','paperDeck','duoFrame','automixLanes','demoReels'];
+  const listeners=[];
+  const storageKey=k=>'playroom-archive-'+k;
+  const get=k=>{try{return localStorage.getItem(storageKey(k))==='1'}catch{return false}};
+  const set=(k,on)=>{
+    const v=!!on;
+    try{localStorage.setItem(storageKey(k),v?'1':'0')}catch{}
+    for(const fn of listeners)try{fn(k,v)}catch{}
+    return v;
+  };
+  const onChange=fn=>{listeners.push(fn)};
+  const snapshot=()=>KEYS.map(get);
+  return {KEYS,get,set,onChange,snapshot};
+})();
 
 // ---- connection to the local controller
 let recoveryPromise=null, recoveryResolve=null;

@@ -1,8 +1,8 @@
 'use strict';
 // The settings page: sections on the left, rows on the right. Changes apply at once; there is no Save.
-// Rule for what lives here: things you set now and then. Anything you change while music plays stays on its tab.
+// Rule for what lives here: things you set now and then. Retired themes and legacy views live in Archive.
 const Settings=(()=>{
-  const SECTIONS=[['general','General'],['speakers','Speakers'],['map','Home map'],['music','Music'],['spotify','Spotify'],['about','About']];
+  const SECTIONS=[['general','General'],['speakers','Speakers'],['map','Home map'],['music','Music'],['spotify','Spotify'],['about','About'],['archive','Archive']];
   let section='general',back='playing',signature='',copies='',confirming='',confirmTimer=0;
   const isOpen=()=>$('#settings').classList.contains('active');
 
@@ -11,21 +11,19 @@ const Settings=(()=>{
   const group=(title,...rows)=>el('section',{className:'settings-group'},title&&el('h3',{textContent:title}),el('div',{className:'settings-card'},...rows));
   const tick=(label,on,change,disabled=false)=>el('input',{type:'checkbox',checked:!!on,disabled,'aria-label':label,onchange:e=>change(e.target.checked)});
   const copyText=(label,text)=>button('Copy',async()=>{try{await navigator.clipboard.writeText(text);notice('Copied.')}catch{notice(text)}},'secondary',{'aria-label':'Copy: '+label});
-  // Anything that cannot simply be switched back asks once more, in place.
   const sure=(key,label,work)=>button(confirming===key?'Click again to confirm':label,()=>{
     if(confirming===key){confirming='';clearTimeout(confirmTimer);work()}
     else{confirming=key;clearTimeout(confirmTimer);confirmTimer=setTimeout(()=>{confirming='';render()},4000)}
     render();
   },'secondary',{'data-key':key});
+  const disclosure=(title,...children)=>el('details',{className:'settings-more'},el('summary',{textContent:title}),...children);
 
   // ---- sections
   const VIEWS={
-    general:()=>['How Play Room looks and behaves on this Mac.',
+    general:()=>['How Play Room behaves on this Mac.',
       group('Window',
         row('Keep on top','Stay above other windows.',tick('Keep on top',Prefs.pinned,Prefs.pin)),
-        row('Open on','The page you see first.',choose('Open on',[['playing','Listen'],['music','Music'],['speakers','Rooms'],['sound','Sound'],['visual','Visual']],Prefs.start,Prefs.setStart))),
-      group('Seasons',row('Christmas','Tree, lights and snow that move with the music. On by itself from 1 December to 6 January.',tick('Christmas',Season.on,()=>Season.toggle()))),
-      group('Setup',row('Run setup again','Speakers, map, music and Spotify, one step at a time.',button('Run setup',()=>{if(!mapInUse())setup.open()})))],
+        row('Open on','The page you see first.',choose('Open on',[['playing','Listen'],['music','Music'],['speakers','Rooms'],['visual','Visual']],Prefs.start==='sound'?'speakers':Prefs.start,Prefs.setStart)))],
 
     speakers(){
       const rooms=state.connected?state.rooms||[]:[],sonos=rooms.filter(r=>!r.local),mac=rooms.some(r=>r.local);
@@ -54,8 +52,8 @@ const Settings=(()=>{
     },
 
     music(){
-      const roots=state.roots||[],tools=state.tools||{};
-      return ['Where your music comes from. Files stay on this Mac.',
+      const roots=state.roots||[];
+      return ['Folders Play Room watches on this Mac.',
         group('Folders',...roots.map(path=>row(path.split('/').pop()||path,path,button('Remove',()=>run('folderRemove',{path}).then(()=>loadLibrary()),'text-button',{'aria-label':'Stop looking in '+path}))),
           row(state.scanning||state.busy?'Looking for music…':`${state.libraryCount||0} music file${state.libraryCount===1?'':'s'}`,roots.length?'Removing a folder here never touches its files.':'Add a folder to start.',button('Refresh',refreshMusic),button('Add folder',addFolder,'primary'))),
         group('Storage',row('Prepared copies',(copies?copies+'. ':'')+'Made from your files so speakers can play them. Safe to clear; they are made again when needed.',sure('copies','Clear',async()=>{await run('clearCopies');storage()})))];
@@ -71,13 +69,39 @@ const Settings=(()=>{
 
     about(){
       const app=state.app||{},tools=state.tools||{},update='git pull && ./install.sh';
-      return ['A small Sonos player. Not made by or affiliated with Sonos.',
-        group('',row('Version','',el('output',{textContent:app.version||'—'})),row('Update','In your copy of the code: '+update,copyText('update command',update)),
-          row('Settings, map and logs','They live in a folder on this Mac.',button('Show in Finder',()=>{if(!native({action:'openData'}))notice('Open the Mac app to see the folder.')}))),
-        group('Helpers',...[['ffmpeg','FFmpeg','Plays your files.',tools.ffmpeg],['yt-dlp','yt-dlp','Saves music from links. Update it if a site stops working.',tools.ytdlp],['go-librespot','go-librespot','Connects Spotify.',state.spotify?.installed]].map(([id,name,copy,found])=>{
-          const h=state.helper||{},mine=h.name===id,b=button(mine&&h.busy?'Working…':found?'Update':'Install',()=>run('getHelper',{name:id}),found?'secondary':'primary',{'aria-label':(found?'Update ':'Install ')+name});b.disabled=!!h.busy;
-          return row(name,mine&&h.error?h.error:mine&&h.done?`${name} ${h.done}.`:found?copy:copy+(tools.brew?' Not installed.':' In Terminal: brew install '+id),tools.brew?b:found?el('output',{textContent:'found'}):copyText(name,'brew install '+id))})),
-        group('Keys',...[['Play or pause','space'],['Previous, play and next, from any app','⏮ ⏯ ⏭'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 5'],['Fill the window with your rooms','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))];
+      return ['Native macOS player for your rooms and your desk. Not affiliated with Sonos.',
+        el('div',{className:'about-hero'},
+          el('img',{src:'/icon-3d.png',alt:'Play Room icon',className:'about-icon'}),
+          el('div',{},el('strong',{textContent:app.name||'Play Room'}),el('span',{textContent:'Version '+(app.version||'—')}))),
+        disclosure('Keyboard shortcuts',
+          el('div',{className:'settings-card'},...[['Play or pause','space'],['Media keys from any app','⏮ ⏯ ⏭'],['Back and forward 15 seconds','← →'],['Volume','↑ ↓'],['Listen to Visual','1 – 4'],['Fill the window in Visual','F'],['Show or hide video','⇧ ⌘ V'],['Settings','⌘ ,']].map(([what,key])=>row(what,'',el('kbd',{textContent:key}))))),
+        disclosure('Helpers & diagnostics',
+          el('div',{className:'settings-card'},
+            row('Run setup again','Speakers, map, music and Spotify.',button('Run setup',()=>{if(!mapInUse())setup.open()})),
+            row('Settings, map and logs','Stored locally on this Mac.',button('Show in Finder',()=>{if(!native({action:'openData'}))notice('Open the Mac app to see the folder.')})),
+            row('Update from source',update,copyText('update command',update)),
+            ...[['ffmpeg','FFmpeg','Plays your files.',tools.ffmpeg],['yt-dlp','yt-dlp','Saves music from links.',tools.ytdlp],['go-librespot','go-librespot','Connects Spotify.',state.spotify?.installed]].map(([id,name,copy,found])=>{
+              const h=state.helper||{},mine=h.name===id,b=button(mine&&h.busy?'Working…':found?'Update':'Install',()=>run('getHelper',{name:id}),found?'secondary':'primary',{'aria-label':(found?'Update ':'Install ')+name});b.disabled=!!h.busy;
+              return row(name,mine&&h.error?h.error:mine&&h.done?`${name} ${h.done}.`:found?copy:copy+(tools.brew?' Not installed.':' In Terminal: brew install '+id),tools.brew?b:found?el('output',{textContent:'found'}):copyText(name,'brew install '+id))})))];
+    },
+
+    archive(){
+      const carols=MusicBox.list(),off=!!state.preparation?.active||!state.connected;
+      const musicBoxOn=Archive.get('musicBox');
+      return ['Retired themes, legacy views and built-in demos. Everything here stays off until you switch it on.',
+        group('Themes & seasonal',
+          row('Christmas','Tree, presents, fairy lights, snow, garland and winter palette. Retired from automatic calendar scheduling.',tick('Christmas',Season.on,on=>Season.set(on))),
+          row('Music Box','Six synthesized carols. Play them below instead of on the Music tab.',tick('Music Box',musicBoxOn,on=>{Archive.set('musicBox',on);if(on)MusicBox.ensure().then(()=>render())}))),
+        musicBoxOn&&el('section',{className:'settings-group'},
+          el('div',{className:'archive-carols-head'},el('h3',{textContent:'Music Box carols'}),carols.length&&button('Play all',()=>MusicBox.playAll(),'text-button')),
+          el('div',{className:'settings-card archive-carols'},
+            carols.length?el('div',{className:'carols'},...carols.map(c=>{const b=button(c.title,()=>MusicBox.play(c),'carol'+(c.id===state.currentId?' current':''),{'aria-label':'Play '+c.title});b.disabled=off;return b}))
+              :el('p',{className:'subtle',textContent:'Loading carols…'}))),
+        group('Deck & legacy views',
+          row('Paper look for the deck','Warm ivory background (#FAF9F5) instead of the unified dark studio.',tick('Paper look for the deck',Archive.get('paperDeck'),on=>Archive.set('paperDeck',on))),
+          row('iPhone Duo frame','Simulated foldable bezel and status bar around the deck preview.',tick('iPhone Duo frame',Archive.get('duoFrame'),on=>Archive.set('duoFrame',on))),
+          row('Full-screen Automix lanes','Legacy full-stage gain and bass curves canvas.',tick('Full-screen Automix lanes',Archive.get('automixLanes'),on=>Archive.set('automixLanes',on))),
+          row('Demo reels','Include built-in study recordings (Umber, Salt Air, Night Ferry) alongside your library.',tick('Demo reels',Archive.get('demoReels'),on=>Archive.set('demoReels',on))))];
     }
   };
 
@@ -111,21 +135,21 @@ const Settings=(()=>{
 
   // ---- the page
   async function storage(){try{copies=(await api('/api/storage')).copies;render()}catch{}}
-  function show(id){section=SECTIONS.some(([v])=>v===id)?id:'general';confirming='';signature='';render();$('main').scrollTop=0;if(section==='music')storage()}
+  function show(id){section=SECTIONS.some(([v])=>v===id)?id:'general';confirming='';signature='';render();$('main').scrollTop=0;if(section==='music')storage();if(section==='archive'&&Archive.get('musicBox'))MusicBox.ensure().then(()=>render())}
   function open(id){
     if(setup.active)return;
     if(!isOpen()){back=$('.tab.active')?.id||'playing';if(document.body.classList.contains('video-mode'))native({action:'hideVideo'})}
-    tab('settings');if(!isOpen())return;   // the map has unsaved changes
+    tab('settings');if(!isOpen())return;
     show(id||section);$('#settingsNav [aria-current]')?.focus({preventScroll:true});
   }
   function close(){if(!isOpen())return;tab(back);$('#openSettings').focus({preventScroll:true})}
   function render(){
     if(!isOpen())return;
-    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,state.helper,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.tools,state.app,state.spotify,state.layout,
+    const now=JSON.stringify([section,confirming,copies,finding,Prefs.pinned,Prefs.start,Season.on,Archive.snapshot(),MusicBox.list().map(c=>c.id),state.currentId,state.helper,state.connected,state.discovery,state.scanning,state.busy,state.libraryCount,state.roots,state.tools,state.app,state.spotify,state.layout,
       (state.rooms||[]).map(r=>[r.id,r.name,r.online,r.loudness,r.trueplay,r.calibrated,!!r.pair]),homePlan]);
     if(now===signature)return;
     const body=$('#settingsBody'),busy=document.activeElement;
-    if(signature&&body.contains(busy)&&(busy.tagName==='SELECT'||busy.tagName==='INPUT'&&busy.type!=='checkbox'))return;   // not under someone's fingers
+    if(signature&&body.contains(busy)&&(busy.tagName==='SELECT'||busy.tagName==='INPUT'&&busy.type!=='checkbox'))return;
     signature=now;
     $('#settingsNav').replaceChildren(button('‹ Back',close,'settings-back',{'aria-label':'Back to the player'}),...SECTIONS.map(([id,name])=>button(name,()=>{show(id);$('#settingsNav [aria-current]').focus({preventScroll:true})},'',id===section?{'aria-current':'page'}:{})));
     const [copy,...parts]=VIEWS[section]();

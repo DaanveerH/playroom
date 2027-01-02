@@ -46,7 +46,7 @@ async function saveLink(){
 
 function renderLink(){
   const box=$('#linkCard'),{info,url}=Link,tools=state.tools||{},helper=state.helper||{};
-  box.hidden=!url;$('#library').classList.toggle('behind-link',!!url);$('#searchInfo').classList.toggle('behind-link',!!url);$('#musicBox').classList.toggle('behind-link',!!url);
+  box.hidden=!url;$('#library')?.classList.toggle('behind-link',!!url);$('#searchInfo')?.classList.toggle('behind-link',!!url);$('#musicBox')?.classList.toggle('behind-link',!!url);
   if(!url){Link.drawn='';return}
   const now=JSON.stringify([url,Link.looking,Link.error,info?.title,linkChoice,Link.more,[...Link.picked],tools.ytdlp,tools.ffmpeg,helper]);
   if(now===Link.drawn)return;Link.drawn=now;

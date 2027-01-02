@@ -14,19 +14,19 @@ const Season=(()=>{
   function toSegment(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],t=clamp(((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1),0,1);return Math.hypot(a[0]+dx*t-x,a[1]+dy*t-y)}
   const length=w=>Math.hypot(w.b[0]-w.a[0],w.b[1]-w.a[1]);
 
-  // On from 1 December to 6 January. A choice is remembered for one winter.
-  let kept={key:'',on:null};
-  function winter(){
-    const now=new Date(),month=now.getMonth(),key='playroom-season-'+(now.getFullYear()-(month<6?1:0));
-    if(kept.key!==key){let saved=null;try{saved=localStorage.getItem(key)}catch{}kept={key,on:saved===null?null:saved==='on'}}
-    return {key,usual:month===11||month===0&&now.getDate()<=6};
+  // Retired to Settings › Archive: always off by default, including December and January.
+  function isOn(){
+    if(typeof Archive!=='undefined')return Archive.get('christmas');
+    try{return localStorage.getItem('playroom-archive-christmas')==='1'}catch{return false}
   }
-  function isOn(){const {usual}=winter();return kept.on===null?usual:kept.on}
-  function toggle(){
-    const on=!isOn(),{key}=winter();kept={key,on};
-    try{localStorage.setItem(key,on?'on':'off')}catch{}
-    if(api.onchange)api.onchange(on);return on;
+  function set(on){
+    const next=!!on;
+    if(typeof Archive!=='undefined')Archive.set('christmas',next);
+    else{try{localStorage.setItem('playroom-archive-christmas',next?'1':'0')}catch{}}
+    if(api.onchange)api.onchange(next);
+    return next;
   }
+  function toggle(){return set(!isOn())}
 
   function decor(scene){
     const solids=[],glyphs=[],tree=findSpot(scene);
@@ -227,6 +227,6 @@ const Season=(()=>{
   }
   function colors(on=isOn()){const c=on?ON:OFF;return {bass:[...c.bass],mids:[...c.mids],highs:[...c.highs]}}
 
-  const api={get on(){return isOn()},toggle,onchange:null,colors,decor,snow,garland,sleigh};
+  const api={get on(){return isOn()},set,toggle,onchange:null,colors,decor,snow,garland,sleigh};
   return api;
 })();

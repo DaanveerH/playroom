@@ -5,7 +5,7 @@
   <div class="header-tools"><button id="openSettings" class="quiet-button" title="Settings · ⌘,">Settings</button><button id="connection" class="connection" title="Speakers on this Wi-Fi"><span>Connecting</span></button></div>
 </header>
 <nav class="tabs" aria-label="App sections">
-  <button class="active" data-tab="playing">Listen</button><button data-tab="music">Music</button><button data-tab="speakers">Rooms</button><button data-tab="sound">Sound</button><button data-tab="visual">Visual</button>
+  <button class="active" data-tab="playing">Listen</button><button data-tab="music">Music</button><button data-tab="speakers">Rooms</button><button data-tab="visual">Visual</button>
 </nav>
 <canvas id="garland" class="garland" aria-hidden="true" hidden></canvas>
 <section id="connectionHelp" class="connection-help" aria-live="polite"><div><strong id="connectionTitle">Finding your speakers</strong><p id="connectionCopy">Join the same Wi-Fi as your Sonos. We’ll connect automatically.</p></div><button id="findSpeakers" class="primary">Find speakers</button></section>
@@ -14,12 +14,11 @@
 
 <!-- Listen -->
 <section id="playing" class="tab active">
-  <div class="track-heading"><img id="cover" class="cover" alt="" hidden><div><span id="playState" class="eyebrow">READY WHEN YOU ARE</span><h1 id="title">A little music?</h1><p id="artistLine" class="artist" hidden></p><p id="whereLine" class="subtle"></p></div></div>
-  <div class="viz-box"><canvas id="viz" class="viz" aria-hidden="true"></canvas><div id="vizMessage" class="viz-message"></div><div class="legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div></div>
+  <div class="track-heading"><img id="cover" class="cover" alt="" hidden><div><span id="playState" class="eyebrow">READY WHEN YOU ARE</span><h1 id="title">A little music?</h1><p id="artistLine" class="artist" hidden></p><p id="whereLine" class="subtle"></p></div><button id="openVideo" class="icon video-toggle" aria-label="Show video" title="Show video · ⇧⌘V" hidden></button></div>
+  <div class="viz-box"><canvas id="viz" class="viz" aria-hidden="true"></canvas><div id="vizMessage" class="viz-message"></div></div>
   <div class="timeline"><div id="seekMarks" class="seek-marks" aria-hidden="true"></div><input id="seek" type="range" aria-label="Playback position" min="0" max="100" value="0"><div class="time-labels"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
   <div class="transport"><button id="previous" class="icon" aria-label="Previous track" title="Previous file in library"></button><button id="back" class="skip" aria-label="Back 15 seconds">−15<span>sec</span></button><button id="play" class="play" aria-label="Play"></button><button id="forward" class="skip" aria-label="Forward 15 seconds">+15<span>sec</span></button><button id="next" class="icon" aria-label="Next track" title="Next file in library"></button></div>
   <section id="queue" class="queue" hidden aria-label="Up next"><div class="section-heading"><span class="eyebrow">UP NEXT</span><button id="queueClear" class="text-button">Clear</button></div><ol id="queueList"></ol></section>
-  <button id="openVideo" class="wide secondary" hidden>Show video · ⇧⌘V</button>
   <details id="videoControls" class="more" hidden><summary>Video timing</summary><p id="videoStatus" class="footnote"></p><div class="video-timing"><label for="videoOffset">Video timing</label><input id="videoOffset" type="number" min="-5" max="5" step="0.1" value="0" aria-label="Video timing offset in seconds"><span>sec</span></div><p class="footnote">Hide with Esc. Show again with ⇧⌘V. Sound stays on Sonos. Positive timing moves the picture ahead.</p></details>
   <details class="more"><summary>Moments &amp; exact time</summary><div class="jump"><label for="jump">Jump to</label><input id="jump" placeholder="24:30" aria-label="Jump to minutes and seconds"><button id="jumpGo">Go</button><button id="bookmark" title="Save the current moment">+ Save moment</button></div><div id="bookmarks" class="bookmarks"></div></details>
 </section>
@@ -28,44 +27,43 @@
 <section id="music" class="tab">
   <div class="section-heading"><h2>Your music</h2><div class="segmented" id="source" role="group" aria-label="Search in"><button type="button" data-value="local" aria-pressed="true">This Mac</button><button type="button" data-value="spotify" aria-pressed="false">Spotify</button></div></div>
   <section id="spotifySetup" hidden></section>
-  <form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search artists, sets, years" aria-label="Search music"></div></form>
+  <form id="searchForm"><div class="search"><input id="query" type="search" placeholder="Search, or paste a YouTube or SoundCloud link" aria-label="Search music"></div></form>
   <section id="linkCard" class="link-card" aria-live="polite" aria-label="Save from a link" hidden></section>
   <section id="downloadStatus" class="preparation" hidden aria-live="polite"><strong id="downloadTitle"></strong><progress id="downloadProgress" max="100" value="0"></progress><p id="downloadCopy"></p><div id="downloadActions" class="setup-actions"></div></section>
   <div class="search-caption"><span id="searchInfo">Music on this Mac</span></div>
   <div id="library" class="library"></div>
-  <section id="musicBox" class="music-box" hidden><div class="section-heading"><span class="eyebrow">MUSIC BOX</span><button id="carolsAll" class="text-button">Play all</button></div><div id="carols" class="carols"></div><p class="footnote">Carols Play Room makes itself, note by note, on this Mac. The first play of each takes a few seconds.</p></section>
-  <p id="linkTip" class="footnote">Paste a YouTube or SoundCloud link in the search box to save it to your music.</p>
 </section>
 
-<!-- Rooms -->
+<!-- Rooms (spatial map + room sound controls) -->
 <section id="speakers" class="tab">
-  <div class="section-heading"><h2>Where it plays</h2><div class="view-tools"><button id="mapAngle" class="quiet-button" title="Open the map from this angle next time">Keep angle</button><button id="arrange" class="secondary" aria-pressed="false">Arrange</button></div></div>
+  <div class="section-heading"><h2>Rooms</h2><div class="view-tools"><button id="arrange" class="secondary" aria-pressed="false">Arrange</button></div></div>
   <p id="groupLabel" class="subtle">Tap a room to play there. The music moves with you.</p>
-  <div id="roomsStage" class="home" role="img" aria-label="Your home in 3D. Click a room or a speaker to play there; drag to look around. The room buttons below do the same."></div>
+  <div id="roomsStage" class="home" role="img" aria-label="Your home in 3D. Click a room or a speaker to play there; drag to look around."></div>
   <div id="arrangePanel" class="arrange-panel" hidden></div>
-  <div id="chips" class="chips" role="group" aria-label="Rooms"></div>
-</section>
-
-<!-- Sound -->
-<section id="sound" class="tab">
-  <div class="section-heading"><h2>Sound</h2><span id="soundWhere" class="subtle"></span></div>
-  <div class="profile-block"><span class="eyebrow">PROFILE</span>
-    <div class="profiles" role="group" aria-label="Sound profile">
-      <button data-preset="balanced"><strong>Flat</strong><small>As recorded</small></button>
-      <button data-preset="warm"><strong>Warm</strong><small>Softer highs</small></button>
-      <button data-preset="bass"><strong>Bass</strong><small>Deep low end</small></button>
-      <button data-preset="voice"><strong>Voice</strong><small>Clear vocals</small></button>
+  <section id="soundBlock" class="rooms-sound" aria-label="Sound">
+    <div class="section-heading rooms-sound-head">
+      <div><h3>Sound</h3><span id="soundWhere" class="subtle"></span></div>
+      <div class="profile-strip">
+        <div class="segmented" role="group" aria-label="Sound profile">
+          <button type="button" data-preset="balanced">Flat</button>
+          <button type="button" data-preset="warm">Warm</button>
+          <button type="button" data-preset="bass">Bass</button>
+          <button type="button" data-preset="voice">Voice</button>
+        </div>
+        <span id="profileCustom" class="profile-custom" hidden>Custom</span>
+      </div>
     </div>
-    <p class="footnote">Applies to every room that is playing. Fine-tune each room below.</p>
-  </div>
-  <div id="rooms"></div>
+    <div id="rooms"></div>
+  </section>
 </section>
 
 <!-- Visual -->
 <section id="visual" class="tab">
   <div id="visualStage" class="home waves" role="img" aria-label="Sound moving through your rooms. Drag to look around."></div>
-  <div class="visual-bar"><div class="legend" aria-hidden="true"><span class="bass">● bass</span><span class="mids">● mids</span><span class="highs">● highs</span></div>
-  <div class="view-tools"><button id="viewDrift" class="chip" title="Let the view move by itself">Drift</button><button id="viewTop" class="quiet-button" title="Look straight down">top</button><button id="viewReset" class="quiet-button" title="Back to the first view · double-click">reset</button><button id="viewFill" class="quiet-button" title="Only the rooms · F, Esc to leave">fill window</button></div></div>
+  <div class="visual-bar">
+    <div class="view-tools"><button id="viewDrift" class="chip" title="Let the view move by itself">Drift</button><button id="viewTop" class="quiet-button" title="Look straight down">Top</button><button id="viewReset" class="quiet-button" title="Back to the first view · double-click">Reset</button></div>
+    <div class="view-tools"><button id="viewFill" class="quiet-button" title="Full screen · F, Esc to leave">Fill window</button></div>
+  </div>
 </section>
 
 <!-- Settings: a page of its own (settings.js) -->
