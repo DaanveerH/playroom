@@ -5,7 +5,7 @@ window.addMusicFolder=path=>command('folder',{path}).then(()=>loadLibrary()).cat
 async function refreshMusic(){try{notice('Finding music…');const r=await command('scan');notice(`${r.count} music files found.`);loadLibrary()}catch{}}
 let queryTimer;
 $('#query').oninput=()=>{++queryVersion;clearTimeout(queryTimer);queryTimer=setTimeout(loadLibrary,160)};
-$('#query').onpaste=()=>setTimeout(()=>{clearTimeout(queryTimer);if(linkIn($('#query').value))loadLibrary()});   // no need to wait: a link is complete at once
+$('#query').onpaste=()=>setTimeout(()=>{clearTimeout(queryTimer);if(linkIn($('#query').value))loadLibrary()});
 $('#searchForm').onsubmit=e=>{e.preventDefault();clearTimeout(queryTimer);loadLibrary()};
 
 // ---- where to look: this Mac, or Spotify
@@ -15,7 +15,7 @@ $('#source').replaceWith(Object.assign(segmented('Search in',[['local','This Mac
 function renderSource(){
   const spotify=source==='spotify',show=spotify&&!spotifyReady(),panel=$('#spotifySetup'),signature=show?JSON.stringify(state.spotify):'';
   panel.hidden=!show;if(show&&panel.dataset.signature!==signature)keepFocus(panel,()=>panel.replaceChildren(Setup.SpotifyPanel(state,{command})));panel.dataset.signature=signature;
-  $('#searchForm').hidden=$('#library').hidden=$('#searchInfo').hidden=show;$('#linkTip').hidden=spotify||!!Link.url;
+  $('#searchForm').hidden=$('#library').hidden=$('#searchInfo').hidden=show;
   $('#query').placeholder=spotify?'Search songs, albums, playlists':'Search, or paste a YouTube or SoundCloud link';
   const now=JSON.stringify([!!state.spotify?.connected,!!state.spotify?.ready,!!state.scanning]);if(spotifyWas&&spotifyWas!==now&&$('#music').classList.contains('active'))setTimeout(loadLibrary);spotifyWas=now;
 }
@@ -27,7 +27,7 @@ async function loadLibrary(){
   if(spotify)info(asked?'Searching Spotify…':'Loading your playlists…');
   try{
     const r=await api((spotify?'/api/spotify/search?q=':'/api/library?q=')+encodeURIComponent(q));if(version!==queryVersion)return;
-    libraryItems=r.items;recentItems=r.recent||[];if(!spotify){carols=r.musicBox||[];renderCarols()}renderLibrary();
+    libraryItems=r.items;recentItems=r.recent||[];if(!spotify){carols=r.musicBox||[]}renderLibrary();Settings.render();
     const n=r.items.length;info(spotify&&!asked?'Your Spotify library':state.scanning&&!spotify?'Looking for music…':`${n} ${asked?(n===1?'match':'matches'):(n===1?'file':'files')} · ${spotify?'on Spotify':'on this Mac'}`);
   }catch(e){if(version===queryVersion){info(spotify?'Spotify':'Music on this Mac');notice(e.message,true)}}
 }
@@ -47,12 +47,12 @@ function songRow(item,play,meta,...actions){
   return el('div',{className:'song-row'},main,...actions);
 }
 function localRow(item){
-  const act=(text,label,work)=>button(text,work,'video-choice',{'aria-label':label});
+  const act=(text,label,work,secondary=false)=>button(text,work,'video-choice'+(secondary?' row-secondary':''),{'aria-label':label});
   const add=next=>async()=>{try{await command('queueAdd',{id:item.id,next});notice(item.title+(next?' plays next.':' is at the end of up next.'))}catch{}};
   return songRow(item,()=>playItem(item),item.folder+' · '+item.format,
     item.resume>0&&item.id!==state.currentId&&act('Resume '+clock(item.resume),`Resume ${item.title} at ${clock(item.resume)}`,()=>playItem(item,{resume:true})),
-    item.hasVideo&&act('Video','Play '+item.title+' with synced silent video',()=>playItem(item,{video:true})),
-    act('Next','Play '+item.title+' next',add(true)),act('+ Queue','Add '+item.title+' to the end of up next',add(false)));
+    item.hasVideo&&act('Video','Play '+item.title+' with synced silent video',()=>playItem(item,{video:true}),true),
+    act('Next','Play '+item.title+' next',add(true),true),act('+ Queue','Add '+item.title+' to the end of up next',add(false),true));
 }
 const emptyText=()=>{
   const asked=$('#query').value.trim();
@@ -63,22 +63,27 @@ let playingRow='';
 function renderLibrary(){
   playingRow=state.currentId||'';const list=$('#library'),heading=text=>el('span',{className:'eyebrow library-heading',textContent:text});
   keepFocus(list,()=>{
-    const rows=libraryItems.map(item=>item.uri?songRow(item,()=>playSpotify(item),item.meta):localRow(item));
-    list.replaceChildren(...(recentItems.length&&libraryItems.length>recentItems.length?[heading('Recently played'),...recentItems.map(localRow),heading('Everything')]:[]),...(rows.length?rows:[el('p',{className:'empty',textContent:emptyText()})]));
+    // Keep small libraries as one clean list without repeating items under two headings.
+    const split=recentItems.length&&libraryItems.length>10&&libraryItems.length>recentItems.length;
+    const recentIds=split?new Set(recentItems.map(i=>i.id)):null;
+    const rest=split?libraryItems.filter(i=>!recentIds.has(i.id)):libraryItems;
+    const rows=rest.map(item=>item.uri?songRow(item,()=>playSpotify(item),item.meta):localRow(item));
+    list.replaceChildren(...(split?[heading('Recently played'),...recentItems.map(localRow),heading('Library')]:[]),...(rows.length?rows:[el('p',{className:'empty',textContent:emptyText()})]));
   });
   lockRows();
 }
 function lockRows(){const off=!!state.preparation?.active||!state.connected;$$('.song-row button').forEach(b=>b.disabled=off)}
 function renderRows(){if((state.currentId||'')!==playingRow&&libraryItems.length)renderLibrary();else lockRows()}
 
-// Carols from the built-in music box: shown at Christmas, or while one is playing.
-let carolSignature='';
-function renderCarols(){
-  $('#musicBox').hidden=!carols.length||source==='spotify'||!(Season.on||carols.some(c=>c.id===state.currentId));
-  const off=!!state.preparation?.active||!state.connected,signature=JSON.stringify([carols.map(c=>c.id),state.currentId,off]);if(signature===carolSignature)return;carolSignature=signature;
-  keepFocus($('#carols'),()=>$('#carols').replaceChildren(...carols.map(c=>{const b=button(c.title,()=>playItem(c),'carol'+(c.id===state.currentId?' current':''),{'aria-label':'Play '+c.title});b.disabled=off;return b})));
-}
-$('#carolsAll').onclick=async()=>{const [first,...rest]=carols;if(!first)return;try{await api('/api/action',{action:'queueClear'});for(const c of rest)await api('/api/action',{action:'queueAdd',id:c.id});await playItem(first)}catch(e){notice(e.message,true)}};
+// Music Box carols are retired into Settings › Archive.
+const MusicBox={
+  list:()=>carols,
+  async ensure(){if(carols.length)return carols;try{const r=await api('/api/library?q=');carols=r.musicBox||[]}catch{}return carols},
+  play:item=>playItem(item),
+  async playAll(){const [first,...rest]=carols;if(!first)return;try{await api('/api/action',{action:'queueClear'});for(const c of rest)await api('/api/action',{action:'queueAdd',id:c.id});await playItem(first)}catch(e){notice(e.message,true)}}
+};
+function renderCarols(){}
+
 // Up next: what plays when this track ends.
 let queueSignature='';
 $('#queueClear').onclick=()=>run('queueClear');

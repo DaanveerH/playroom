@@ -64,15 +64,16 @@ document.addEventListener('keydown',e=>{
   if(e.key===' '&&e.target.closest('button,summary,a,input'))return;   // Space presses what has the focus
   const steady={ArrowUp:()=>nudgeVolume(2),ArrowDown:()=>nudgeVolume(-2)};   // these may repeat while held
   const once={' ':()=>$('#play').click(),ArrowLeft:()=>$('#back').click(),ArrowRight:()=>$('#forward').click(),v:()=>{if(state.hasVideo)$('#openVideo').click()},
-    '1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('sound'),'5':()=>tab('visual'),f:()=>{const on=!body.contains('ambient');if(on)tab('visual');ambient(on)}};
+    '1':()=>tab('playing'),'2':()=>tab('music'),'3':()=>tab('speakers'),'4':()=>tab('visual'),f:()=>{const on=!body.contains('ambient');if(on)tab('visual');ambient(on)}};
   const work=steady[e.key]||once[e.key];if(!work)return;
   e.preventDefault();if(!e.repeat||steady[e.key])work();
 });
 
 // ---- start
 dress();
-{ // ?tab=sound opens that tab, ?tab=settings&section=music that section: for links, docs and screenshots
-  const ask=new URLSearchParams(location.search),names={listen:'playing',music:'music',rooms:'speakers',sound:'sound',visual:'visual'},want=ask.get('tab');
-  if(want==='settings')Settings.open(ask.get('section'));else tab(names[want]||(Object.values(names).includes(Prefs.start)?Prefs.start:'playing'));
+{ // ?tab=rooms opens that tab, ?tab=settings&section=archive that section
+  const ask=new URLSearchParams(location.search),names={listen:'playing',music:'music',rooms:'speakers',sound:'speakers',visual:'visual'},want=ask.get('tab');
+  const start=Prefs.start==='sound'?'speakers':Prefs.start;
+  if(want==='settings')Settings.open(ask.get('section'));else tab(names[want]||(Object.values(names).includes(start)?start:'playing'));
 }
 let ticks=0;setInterval(()=>{if(!document.hidden||++ticks%5===0)refresh()},1800);refresh();   // slower while nobody is looking
