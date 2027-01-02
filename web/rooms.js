@@ -41,7 +41,11 @@ function sidePicker(r){
 // One 3D view, moved between the Rooms and Visual tabs, so the camera and the graphics are shared.
 const stageBox=document.createElement('div');stageBox.className='stage';$('#roomsStage').append(stageBox);
 const homeView=Home.create(stageBox,{sample:delay=>Viz.bandsAt(delay),handlers:{room:place=>{const r=roomAt(place);if(r)toggleRoom(r.id)},speaker:(place,index)=>{const r=roomAt(place);if(r)toggleSpeaker(r,sideFor(r,index))}}});
-function placeStage(name){const waves=name==='visual',box=waves?$('#visualStage'):name==='speakers'?$('#roomsStage'):null;if(box){if(stageBox.parentElement!==box)box.append(stageBox);homeView.setMode(waves?'waves':'pick')}}
+function placeStage(name){
+  if(typeof Visual!=='undefined'){Visual.mountForTab(name);return}
+  const waves=name==='visual',box=waves?$('#visualStage'):name==='speakers'?$('#roomsStage'):null;
+  if(box){if(stageBox.parentElement!==box)box.append(stageBox);homeView.setMode(waves?'waves':'pick')}
+}
 // Remember the Rooms map camera angle automatically after orbiting.
 let angleTimer=0,lastAngle='';
 $('#roomsStage').addEventListener('pointerup',()=>{

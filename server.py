@@ -16,6 +16,7 @@ from spectrum import Spectrum
 import spotify
 import trackid
 import mixdesk
+import decisions
 STORE.mkdir(parents=True,exist_ok=True)
 CONFIG=STORE/'settings.json';RUNTIME=STORE/'runtime.json'
 DEFAULTS={'roots':[str(Path.home()/x) for x in ['Music']], 'selected':[], 'bookmarks':{}, 'known':[], 'leader':None, 'queue':[]}
@@ -93,6 +94,10 @@ def soap(ip,service,action,**args):
 
 def on_mac():return any(d.get('local') for d in devices)
 
+def exact_position(pos):
+    exact=pos.get('PositionExact')
+    return float(exact) if isinstance(exact,(int,float)) else seconds(pos.get('RelTime'))
+
 def video_snapshot():
     d=leader();sampled=time.time()
     pos=soap(d['ip'],'AVTransport','GetPositionInfo',InstanceID=0)
@@ -100,7 +105,7 @@ def video_snapshot():
     transport=soap(d['ip'],'AVTransport','GetTransportInfo',InstanceID=0)
     route=urllib.parse.urlparse(pos.get('TrackURI','')).path
     identity=config.get('current',{}).get('id') if route==config.get('route') else None
-    return {'id':identity,'position':seconds(pos.get('RelTime')),'playing':transport.get('CurrentTransportState')=='PLAYING','sampled':sampled}
+    return {'id':identity,'position':exact_position(pos),'playing':transport.get('CurrentTransportState')=='PLAYING','sampled':sampled}
 
 video=NativeVideo()
 
@@ -259,7 +264,7 @@ def poll():
                 vol={'CurrentVolume':state.get('volume',vol['CurrentVolume'])}
             cover_url=now['cover']
             playing=state.get('playing',False) if started-acted_at<SETTLE else transport.get('CurrentTransportState')=='PLAYING'
-            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':seconds(pos.get('RelTime')),'duration':seconds(pos.get('TrackDuration')),'playing':playing,'volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
+            state={'connected':True,'error':None,'source':'spotify' if from_spotify else 'local' if current else 'other' if route else '','artist':now['artist'],'album':now['album'],'cover':hashlib.sha256(now['cover'].encode()).hexdigest()[:16] if now['cover'] else '','rooms':room_states,'layout':layout(room_states),'selected':config['selected'],'leader':d['id'],'title':title,'currentId':current.get('id'),'hasVideo':any(r['id']==current.get('id') and r.get('videoPath') for r in rows),'position':exact_position(pos),'duration':seconds(pos.get('TrackDuration')),'playing':playing,'volume':int(vol['CurrentVolume']),'muted':mute.get('CurrentMute')=='1','bookmarks':config['bookmarks'].get(current.get('id'),[]),'updated':time.time()}
             sample={**state,'transport':transport.get('CurrentTransportState'),'local':d.get('local'),'version':version,'empty':not route}
             remember_place(sample)
             if ran_out(previous,sample):
@@ -884,6 +889,15 @@ class Handler(BaseHTTPRequestHandler):
             if not found:self.send_error(404);return
             self.send_raw(found[1],found[0],{'X-Content-Type-Options':'nosniff'});return
         if path.path=='/api/home':self.send_json(load_home())
+        elif path.path=='/api/events':
+            route=config.get('route') or ''
+            try:audio=json.loads(library.REGISTRY.read_text()).get(route)
+            except Exception:audio=None
+            key=Path(route).stem
+            if not key or not audio:self.send_json(decisions.summarize(None,None));return
+            meta,data=spectra.get(key,audio)
+            if meta is None:self.send_json(decisions.summarize(None,None));return
+            self.send_json(decisions.summarize(meta,data));return
         elif path.path=='/api/spectrum':
             # The frequency map of what is playing now, for the player's visualizer.
             route=config.get('route') or ''

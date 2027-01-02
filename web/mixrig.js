@@ -463,10 +463,11 @@ const MixRig = (() => {
       element.style.cursor=item?item.kind==='fader'?'ew-resize':item.kind==='jog'?'grab':'pointer':'';
       control?.('hint',item);
     }
-    function mount(clear) {
+    function mount(spec) {
+      const clear=spec===true||spec==='clear';
       optics=null;over(null);lastShadow='';
       let mesh=new Mesh();
-      rig=MixHardware.build(mesh,canvas,clear,gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      rig=MixHardware.build(mesh,canvas,clear,gl.getParameter(gl.MAX_TEXTURE_SIZE),typeof spec==='string'?spec:(clear?'clear':'ow'));
       const {width:w,depth:h,cross,travel}=rig;
       gl.uniform4f(uniforms.desk,w,h,travel,cross);
       gl.bufferData(gl.ARRAY_BUFFER,mesh.data.subarray(0,mesh.count*13),gl.STATIC_DRAW);

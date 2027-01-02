@@ -82,12 +82,47 @@
   </section>
 </section>
 
-<!-- Visual -->
+<!-- Visual: Unified Room | Deck stage with click-to-swap corner inset -->
 <section id="visual" class="tab">
-  <div id="visualStage" class="home waves" role="img" aria-label="Sound moving through your rooms. Drag to look around."></div>
+  <div class="visual-stage-wrap">
+    <div id="visualStage" class="home waves" role="img" aria-label="Sound moving through your rooms. Drag to look around."></div>
+    <div id="visualDeckStage" class="visual-deck-stage" hidden>
+      <canvas id="visualDeckCanvas" tabindex="0" aria-label="Live 3D hardware deck reflecting and controlling your Play Room speakers. Drag channel faders for volume, Bass and Treble knobs for EQ, or drag empty space to orbit."></canvas>
+      <div id="visualRoomLegend" class="house-legend" hidden></div>
+      <div id="visualSpotCaption" class="visual-spot" hidden></div>
+      <div id="visualHint" class="visual-hint" hidden></div>
+    </div>
+    <button id="visualInset" class="visual-inset" type="button" title="Swap Room and Deck" hidden>
+      <span id="visualInsetLabel" class="visual-inset-label">Room · click to swap</span>
+    </button>
+  </div>
   <div class="visual-bar">
-    <div class="view-tools"><button id="viewDrift" class="chip" title="Let the view move by itself">Drift</button><button id="viewTop" class="quiet-button" title="Look straight down">Top</button><button id="viewReset" class="quiet-button" title="Back to the first view · double-click">Reset</button></div>
-    <div class="view-tools"><button id="viewFill" class="quiet-button" title="Full screen · F, Esc to leave">Fill window</button></div>
+    <div class="view-tools">
+      <div id="visualMode" class="segmented" role="group" aria-label="Visual mode">
+        <button type="button" data-vmode="deck" aria-pressed="true">Deck</button>
+        <button type="button" data-vmode="room" aria-pressed="false">Room</button>
+      </div>
+      <div id="visualDeckTools" class="view-tools">
+        <select id="visualRigSelect" class="visual-rig-select" aria-label="Deck hardware">
+          <option value="ow">DDJ-1000-OW</option>
+          <option value="clear">Transparent CDJ × 4</option>
+        </select>
+        <div id="visualCameraBar" class="segmented" role="group" aria-label="Deck camera">
+          <button type="button" data-vcam="studio" aria-pressed="true">Studio</button>
+          <button type="button" data-vcam="top" aria-pressed="false">Top</button>
+          <button type="button" data-vcam="mixer" aria-pressed="false">Mixer</button>
+        </div>
+      </div>
+      <div id="visualRoomTools" class="view-tools" hidden>
+        <button id="viewDrift" class="chip" title="Let the view move by itself">Drift</button>
+        <button id="viewTop" class="quiet-button" title="Look straight down">Top</button>
+        <button id="viewReset" class="quiet-button" title="Back to the first view · double-click">Reset</button>
+      </div>
+    </div>
+    <div class="view-tools">
+      <button id="visualOpenMix" class="quiet-button" title="Open two-deck Mix">Mix ↗</button>
+      <button id="viewFill" class="quiet-button" title="Full screen · F, Esc to leave">Fill window</button>
+    </div>
   </div>
 </section>
 
@@ -104,4 +139,4 @@
   <div class="volume-line"><button id="mute" class="icon" aria-label="Mute"></button><input id="volume" aria-label="Volume" type="range" min="0" max="100" value="0"><output id="volumeValue">—</output></div>
   <span id="statusLine" class="sr-only">Finding speakers…</span>
 </footer>
-<script src="/stage.js"></script><script src="/season.js"></script><script src="/home.js"></script><script src="/arrange.js"></script><script src="/setup.js"></script><script src="/core.js"></script><script src="/player.js"></script><script src="/rooms.js"></script><script src="/sound.js"></script><script src="/music.js"></script><script src="/link.js"></script><script src="/viz.js"></script><script src="/trackid.js"></script><script src="/settings.js"></script><script src="/app.js"></script></body></html>
+<script src="/stage.js"></script><script src="/season.js"></script><script src="/home.js"></script><script src="/arrange.js"></script><script src="/setup.js"></script><script src="/core.js"></script><script src="/player.js"></script><script src="/rooms.js"></script><script src="/sound.js"></script><script src="/music.js"></script><script src="/link.js"></script><script src="/viz.js"></script><script src="/trackid.js"></script><script src="/mixhardware.js"></script><script src="/mixrig.js"></script><script src="/visual.js"></script><script src="/settings.js"></script><script src="/app.js"></script></body></html>

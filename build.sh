@@ -9,7 +9,7 @@ rm -rf "$app"   # so files removed from the repo do not keep shipping
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/service/web"
 cp "$root/App.swift" "$builddir/main.swift"
 /usr/bin/swiftc -target "$(uname -m)-apple-macos13.0" -O "$builddir/main.swift" "$root/NativeVideo.swift" "$root/LocalAudio.swift" "$root/MediaKeys.swift" "$root/OtherSound.swift" -o "$app/Contents/MacOS/PlayRoom" -framework Cocoa -framework WebKit -framework AVFoundation -framework MediaPlayer -framework CoreAudio
-for file in identity server sonos local library media video downloads spectrum blueprint musicbox spotify trackid beatgrid mixdesk; do
+for file in identity server sonos local library media video downloads spectrum blueprint musicbox spotify trackid beatgrid mixdesk decisions; do
   cp "$root/$file.py" "$app/Contents/Resources/service/"
 done
 cp "$root/app.json" "$app/Contents/Resources/service/"
