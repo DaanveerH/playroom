@@ -88,7 +88,14 @@ const Visual=(()=>{
     if(action!=='scrub')return;
     const draft=roomDraft.get(r.id)||{};
     if(item.control==='gain'){
-      const vol=Math.round(clamp(value,0,1)*100);
+      let nextGain;
+      if(item.kind==='fader')nextGain=clamp(value,0,1);
+      else{
+        const delta=Math.atan2(Math.sin(value-item.angle),Math.cos(value-item.angle));
+        item.startVal=clamp(item.startVal+delta/4.2,0,1);item.angle=value;
+        nextGain=item.startVal;
+      }
+      const vol=Math.round(nextGain*100);
       draft.volume=vol;roomDraft.set(r.id,draft);r.volume=vol;
       setSpot(item.cx,item.cy,`${r.name.toUpperCase()}  ·  VOL ${vol}%`,true,1600);
       queueSend('vol-'+r.id,()=>command('volume',{id:r.id,value:vol}).catch(()=>{}));

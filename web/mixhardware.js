@@ -4,7 +4,11 @@
 const MixHardware = (() => {
   const tau=Math.PI*2, black='#11121a', charcoal='#282931', shell='#e4e5e5',
     orange='#ff4806', steel='#a1a4ae', ivory='#fff5d8', led='#ffb330';
-  function build(m,canvas,clear,maxSize) {
+  function build(m,canvas,clear,maxSize,rigId) {
+    const id=rigId||(clear?'clear':'ow');
+    if(id==='technics'&&typeof RigTechnics!=='undefined')return RigTechnics.build(m,canvas,maxSize);
+    if(id==='te'&&typeof RigTE!=='undefined')return RigTE.build(m,canvas,maxSize);
+    clear=id==='clear';
     const width=clear?1629:708,depth=clear?414.4:361.4,travel=clear?60:46,cross=clear?39:24;
     const density=Math.min(clear?2.5:5,maxSize/width);
     const panel=canvas(Math.floor(width*density),Math.floor(depth*density));
@@ -550,10 +554,14 @@ const MixHardware = (() => {
     if(clear) {
       player(0,2);player(324,0);djm(648);player(985,1);player(1309,3);
     } else controller();
-    return {panel,front,width,depth,cross,travel,clear};
+    return {panel,front,width,depth,cross,travel,clear,rigId:id};
   }
 
-  function displays(c,data,clear){
+  function displays(c,data,clear,rigId,now){
+    const id=rigId||(clear?'clear':'ow');
+    if(id==='technics'&&typeof RigTechnics!=='undefined'){RigTechnics.displays(c,data,now);return}
+    if(id==='te'&&typeof RigTE!=='undefined'){RigTE.displays(c,data,now);return}
+    clear=id==='clear';
     c.fillStyle='#0b0c12';c.fillRect(0,0,1024,512);
     c.textAlign='center';c.textBaseline='middle';
     const word=(s,x,y,size,col='#f3f8ff',w=600)=>{

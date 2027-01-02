@@ -53,7 +53,8 @@
 
   // Rig and camera. All layouts share the actual rendering context.
   const hardware=$('#hardware');
-  let scene=null,clear=false,view='studio';
+  let scene=null,clear=false,rigId='ow',view='studio';
+  const RIG_LABELS={ow:'DDJ-1000-OW',clear:'TRANSPARENT',technics:'SL-1200MK2 + VARIA RDM20',te:'TP-7 + TX-6'};
   function setView(name) {
     view=name;
     all('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===name));
@@ -81,7 +82,7 @@
   }
   function initRig(){
     try {
-      scene=MixRig.init(hardware,setView,control);scene.mount(clear);
+      scene=MixRig.init(hardware,setView,control);scene.mount(rigId);
       hardware.hidden=view==='automix';$('#poster').hidden=true;$('#views').hidden=false;
       $('[data-view=follow]').hidden=false;
     }catch(e){scene=null;poster()}
@@ -90,10 +91,12 @@
   hardware.addEventListener('webglcontextlost',e=>{e.preventDefault();scene=null;if(view!=='automix')poster()});
   hardware.addEventListener('webglcontextrestored',initRig);
   $('#rig').onchange=()=>{
-    clear=$('#rig').value==='clear';write('#rigName',clear?'TRANSPARENT':'DDJ-1000-OW');
+    rigId=$('#rig').value||'ow';clear=rigId==='clear';
+    write('#rigName',RIG_LABELS[rigId]||'DDJ-1000-OW');
     document.body.classList.toggle('rig-clear',clear);
+    document.body.dataset.rig=rigId;
     setView('studio');
-    if(scene)scene.mount(clear);else poster();
+    if(scene)scene.mount(rigId);else poster();
   };
   all('[data-view]').forEach(b=>b.onclick=()=>{
     if(b.dataset.view==='automix'){setView('automix');return}
@@ -252,7 +255,12 @@
       if(action==='cancel'){if(item.started)setOverride(idx,item.control,item.before);return}
       if(action==='end'||!item.started)return;
       let target;
-      if(item.control==='gain')target=clamp(value,0,1);
+      if(item.control==='gain'&&item.kind==='fader')target=clamp(value,0,1);
+      else if(item.control==='gain'){
+        const delta=Math.atan2(Math.sin(value-item.angle),Math.cos(value-item.angle));
+        item.startValue=clamp(item.startValue+delta/4.2,0,1);
+        target=item.startValue;item.angle=value;
+      }
       else if(item.control==='tempo'){
         const baseRate=a&&a.rate||1;
         target=clamp((value/6+1)/baseRate,.92,1.08);

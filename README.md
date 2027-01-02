@@ -1,23 +1,24 @@
 # Play Room
 
-A small Mac app for your Sonos speakers that knows what your home looks like.
-Click a room to play there, tune each speaker, and watch the music move through your rooms.
+A native macOS music player and real-time 3D audiovisual controller for your Sonos rooms and your desk.
+Click a room to play there, tune each speaker, and watch the music come alive across your 3D home blueprint or live procedural DJ hardware.
 
 ![Play Room: music moving through the living room and bedroom](docs/images/home.png)
 
-- **Rooms you can click.** A 3D view of your home: tap a room (or one speaker of a stereo pair) and the music moves there without restarting.
-- **Sound that makes sense.** One profile for everything playing (Flat, Warm, Bass, Voice), then volume, bass and treble per room.
-- **A visualizer that is your room.** Sound spreads out from each speaker as small ASCII characters: kicks roll out as rings, highs sparkle near the speaker, and the light washes up the walls and furniture. Drag to look around.
-- **A map you can edit.** Drag furniture and speakers around your home in 3D, resize and turn them, and save.
-- **Up next.** Line up tracks; the next one starts by itself.
-- **Christmas, in time with the music.** From 1 December to 6 January a tree, fairy lights, snow and a built-in music box of carols appear. The string on the tree is a timeline: what you hear starts at the bottom and climbs. **Settings › General** turns it off.
-- **Your own music.** Local files and sets, typo-tolerant search, silent synced video, saving from a link with yt-dlp, and long sets that pick up where you stopped.
-- **No Sonos nearby?** It plays on this Mac instead, through whatever macOS is using (AirPods, headphones, the built-in speakers), and goes back to Sonos when it finds your speakers.
-- **Spotify, if you want it.** Switch the music tab to Spotify, search songs, albums and playlists, and play them on your rooms.
-- **Track ID.** Pick a time in a local mix, look up the recording and save the result with the set.
-- **Small and local.** Native macOS window, plain HTML/CSS/JS and a Python standard-library controller. Playback needs no account. Spotify, link downloads and track recognition use external services when you choose them.
+- **Rooms and sound together.** A 3D map of your home with clickable rooms and stereo pairs, plus Sound profiles (Flat, Warm, Bass, Voice) and per-room volume, bass and treble right below the map.
+- **Unified Visual stage (`Deck` | `Room` with click-to-swap inset).** Switch seamlessly between acoustic ASCII waves spreading across your 3D floorplan and live procedural WebGL2 hardware reacting to what is playing. In Live Deck mode, the mixer is the house: dragging a 3D channel fader or Bass/Treble pot directly adjusts that Play Room speaker.
+- **Two-deck Mix.** Native `AVAudioEngine` two-deck mixer (`/mix.html`) with beat-grid scheduling, sample-accurate continuous tempo trim (±8%), complementary 3-band EQ (Low / Mid / High), direct 3D control dragging, focused automix spotlighting, and full keyboard/VoiceOver controls.
+- **Four modular procedural hardware rigs** (100% code-generated independent visual studies; no manufacturer affiliation or endorsement):
+  - **DDJ-1000-OW** — asymmetric matte white, brushed aluminum and safety-orange two-deck controller.
+  - **Transparent CDJ-2000NXS2 × 4 + DJM-900NXS2** — polycarbonate skeleton exposing internal amber PCBs and perforated steel shields.
+  - **2× Technics SL-1200MK2 (Silver) + Varia Instruments RDM20** — die-cast platters with 4-row stroboscopic dots, kinematic S-shaped tonearms tracking playback progress, and twin warm-peach analog VU meters with 300 ms IEC needle ballistics on walnut.
+  - **Teenage Engineering TP-7 + TX-6** — motorized spinning aluminum tape reel with 3-pin hub and six-channel micro-mixer with color-coded encoders on honed slate.
+- **Your own music.** Local files and multi-hour sets with resume bookmarks, typo-tolerant search, silent synced video (`AVPlayer`), link saving with `yt-dlp`, optional Spotify (`go-librespot`), and user-initiated Track ID (`ShazamIO` / opt-in `AudD`).
+- **No Sonos nearby?** Plays through this Mac's audio output and reconnects to Sonos automatically when on Wi-Fi.
+- **Settings › Archive.** Seasonal themes (Christmas tree, lights, garland, snow), synthesized Music Box carols, the archived paper deck look, iPhone Duo bezel preview, full-screen Automix lanes, and built-in demo reels live cleanly in Archive, all off by default.
+- **Small and local.** Native macOS Swift/AppKit shell, plain HTML/CSS/JS with WebGL2, and a Python standard-library controller. Zero Electron, zero frontend bundler.
 
-Play Room is an independent project for Sonos speakers. It is not made by or affiliated with Sonos.
+Play Room is an independent project. It is not made by or affiliated with Sonos or any audio hardware manufacturer.
 
 ## Install
 
